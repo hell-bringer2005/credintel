@@ -1,0 +1,102 @@
+# CredIntel — Indian Credit Card Intelligence Platform
+
+Full-stack AI-powered platform for analyzing Indian credit card policies, discovering hidden charges, and finding the best card for your spending pattern.
+
+## Features
+
+- **Card Explorer** — Browse 283 Indian credit cards across 21 banks
+- **AI Policy Analyzer** — Upload PDF or paste text to extract hidden charges using Gemini AI
+- **Live Offers** — Real-time offers scraped from the web via Tavily API
+- **Card Comparison** — Side-by-side comparison matrix
+- **Reward Calculator** — Calculate exact rewards based on your spending
+- **Portfolio Optimizer** — Optimize your card portfolio for maximum value
+- **My Wallet** — Track your cards and get personalized recommendations
+- **Lounge Finder** — Search airport lounge access by city
+- **Points Transfers** — Compare transfer partner values
+- **Data Quality Audit** — Automated data quality scoring
+
+## Tech Stack
+
+- **Backend:** FastAPI + SQLAlchemy + SQLite (Python 3.13)
+- **Frontend:** React + TypeScript + Vite + Tailwind CSS
+- **AI:** Google Gemini 2.5 Flash (policy analysis, pros/cons)
+- **Search:** Tavily API (live offers, card info)
+- **PDF Processing:** PyMuPDF (up to 100+ pages)
+
+## Getting Started
+
+### Prerequisites
+
+- Python 3.13+
+- Node.js 22+
+- npm 10+
+
+### Backend Setup
+
+```bash
+cd apps/api
+python -m venv .venv
+.venv/Scripts/activate  # Windows
+pip install -r requirements.txt
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+### Frontend Setup
+
+```bash
+cd apps/web
+npm install
+npm run dev
+```
+
+### Environment Variables
+
+Create `.env` in project root:
+
+```env
+# Gemini AI (free key from https://aistudio.google.com/app/apikey)
+GEMINI_API_KEY=your_gemini_key
+GEMINI_MODEL=gemini-2.5-flash
+
+# Tavily Search (free key from https://tavily.com)
+TAVILY_API_KEY=your_tavily_key
+
+# Nutrient PDF (optional, from https://www.nutrient.io)
+NUTRIENT_API_KEY=
+```
+
+## API Endpoints
+
+| Endpoint | Description |
+|----------|-------------|
+| `GET /api/v1/cards` | List all 283 cards |
+| `GET /api/v1/card-detail/{slug}/full` | Full card detail + AI insights |
+| `POST /api/v1/policies/upload` | Upload PDF for analysis |
+| `POST /api/v1/policies/analyze-text` | Analyze pasted text |
+| `GET /api/v1/tavily/offers?card_name=X` | Live offers from web |
+| `POST /api/v1/policies/pros-cons` | AI-generated pros/cons |
+| `GET /api/v1/lounges/` | Lounge access rules |
+| `POST /api/v1/portfolio/optimize` | Portfolio optimization |
+
+## Project Structure
+
+```
+apps/
+├── api/                    # FastAPI backend
+│   ├── app/
+│   │   ├── api/v1/        # API routes
+│   │   ├── core/          # Config, database
+│   │   ├── models/        # SQLAlchemy models
+│   │   ├── services/      # Gemini, Tavily, PDF services
+│   │   └── main.py        # App entry point
+│   ├── tests/             # Pytest tests
+│   └── requirements.txt
+├── web/                    # React frontend
+│   └── src/
+│       └── App.tsx        # Main UI component
+└── data/reference/         # CardAdvisor CSV dataset
+```
+
+## License
+
+MIT License
