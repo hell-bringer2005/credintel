@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: credintel-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: NUTRIENT_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        value: sqlite:///./credit_card_local.db
+    healthCheckPath: /api/v1/health
