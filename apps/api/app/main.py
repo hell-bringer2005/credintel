@@ -1,0 +1,84 @@
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.core.config import settings
+from app.db.session import engine
+from app.db.base import Base
+from app.db.session import SessionLocal
+from app.services.seed_ingestion import SeedIngestionService
+
+from app.api.v1 import health, cards, comparison, rewards, admin, policies, recommendations, portfolio, transfers, lounges, ml_ranking, auth, card_detail, gemini_api
+
+# Import the separate routers
+from app.api.v1.lounges import lounges_router, milestones_router, offers_router
+
+# Create tables if not exist
+Base.metadata.create_all(bind=engine)
+
+app = FastAPI(
+    title=settings.PROJECT_NAME,
+    version=settings.VERSION,
+    openapi_url=f"{settings.API_V1_STR}/openapi.json"
+)
+
+# Set CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Startup event: automatic seed data ingestion
+@app.on_event("startup")
+def startup_db_seed():
+    import os
+    if os.getenv("TESTING") == "true":
+        return
+    db = SessionLocal()
+    try:
+        # Ingest seed JSON data
+        service = SeedIngestionService()
+        counts = service.ingest_all(db)
+        print(f"Startup Seed Ingestion Complete: {counts}")
+
+        # Ingest CardAdvisor CSV dataset
+        try:
+            from app.services.cardadvisor_loader import CardAdvisorLoader
+            csv_loader = CardAdvisorLoader()
+            csv_counts = csv_loader.ingest_csv(db)
+            print(f"CardAdvisor CSV Ingestion Complete: {csv_counts}")
+        except FileNotFoundError:
+            print("CardAdvisor CSV not found — skipping CSV ingestion (place at data/reference/cardadvisor-india-credit-cards.csv)")
+        except Exception as e:
+            print(f"CardAdvisor CSV Ingestion warning: {e}")
+    except Exception as e:
+        print(f"Startup Seed Ingestion warning: {e}")
+    finally:
+        db.close()
+
+# Include Routers
+app.include_router(health.router, prefix=settings.API_V1_STR, tags=["Health"])
+app.include_router(cards.router, prefix=f"{settings.API_V1_STR}/cards", tags=["Cards"])
+app.include_router(comparison.router, prefix=f"{settings.API_V1_STR}/comparison", tags=["Comparison"])
+app.include_router(rewards.router, prefix=f"{settings.API_V1_STR}/rewards", tags=["Rewards"])
+app.include_router(policies.router, prefix=f"{settings.API_V1_STR}/policies", tags=["Policies & Fine Print"])
+app.include_router(recommendations.router, prefix=f"{settings.API_V1_STR}/recommendations", tags=["Recommendations"])
+app.include_router(portfolio.router, prefix=f"{settings.API_V1_STR}/portfolio", tags=["Portfolio"])
+app.include_router(transfers.router, prefix=f"{settings.API_V1_STR}/transfers", tags=["Points & Transfers"])
+app.include_router(admin.router, prefix=f"{settings.API_V1_STR}/admin", tags=["Admin"])
+app.include_router(lounges_router, prefix=f"{settings.API_V1_STR}/lounges", tags=["Lounges"])
+app.include_router(milestones_router, prefix=f"{settings.API_V1_STR}/milestones", tags=["Milestones"])
+app.include_router(offers_router, prefix=f"{settings.API_V1_STR}/offers", tags=["Offers"])
+app.include_router(ml_ranking.router, prefix=f"{settings.API_V1_STR}/ml", tags=["ML Ranking"])
+app.include_router(auth.router, prefix=f"{settings.API_V1_STR}/auth", tags=["Authentication"])
+app.include_router(card_detail.router, prefix=f"{settings.API_V1_STR}/card-detail", tags=["Card Detail"])
+app.include_router(gemini_api.router, prefix=f"{settings.API_V1_STR}/gemini", tags=["Gemini AI"])
+
+@app.get("/", tags=["Root"])
+def root():
+    return {
+        "message": "Welcome to the Indian Credit Card Intelligence Platform API",
+        "docs_url": "/docs",
+        "health_check": f"{settings.API_V1_STR}/health"
+    }

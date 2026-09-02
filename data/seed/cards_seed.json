@@ -1,0 +1,297 @@
+{
+  "banks": [
+    {"code": "HDFC", "name": "HDFC Bank", "logo_url": "https://assets.example.com/logos/hdfc.png", "website_url": "https://www.hdfcbank.com"},
+    {"code": "ICICI", "name": "ICICI Bank", "logo_url": "https://assets.example.com/logos/icici.png", "website_url": "https://www.icicibank.com"},
+    {"code": "AXIS", "name": "Axis Bank", "logo_url": "https://assets.example.com/logos/axis.png", "website_url": "https://www.axisbank.com"},
+    {"code": "SBI", "name": "SBI Card", "logo_url": "https://assets.example.com/logos/sbi.png", "website_url": "https://www.sbicard.com"},
+    {"code": "AMEX", "name": "American Express India", "logo_url": "https://assets.example.com/logos/amex.png", "website_url": "https://www.americanexpress.com/in"},
+    {"code": "IDFC", "name": "IDFC FIRST Bank", "logo_url": "https://assets.example.com/logos/idfc.png", "website_url": "https://www.idfcfirstbank.com"}
+  ],
+  "networks": [
+    {"code": "VISA", "name": "Visa"},
+    {"code": "MASTERCARD", "name": "Mastercard"},
+    {"code": "RUPAY", "name": "RuPay"},
+    {"code": "AMEX", "name": "American Express"},
+    {"code": "DINERS", "name": "Diners Club"}
+  ],
+  "cards": [
+    {
+      "slug": "hdfc-infinia-metal",
+      "bank_code": "HDFC",
+      "network_code": "VISA",
+      "name": "HDFC Bank Infinia Credit Card Metal Edition",
+      "tier": "ULTRA_PREMIUM",
+      "target_segment": "Ultra HNW, Travel & Super Premium Lifestyle",
+      "is_active": true,
+      "versions": [
+        {
+          "version_name": "v2024.1",
+          "effective_from": "2024-01-01",
+          "effective_to": null,
+          "is_current": true,
+          "joining_fee": 12500,
+          "annual_fee": 12500,
+          "renewal_fee": 12500,
+          "fee_waiver_spend_threshold": 1000000,
+          "forex_markup_percent": 2.0,
+          "apr_percent": 23.88,
+          "source": {
+            "name": "HDFC Infinia Metal MITC & Tariff Sheet 2024",
+            "url": "https://www.hdfcbank.com/personal/pay/cards/credit-cards/infinia-credit-card-metal-edition",
+            "source_type": "OFFICIAL_DOCUMENT",
+            "verification_status": "HUMAN_VERIFIED",
+            "confidence_score": 1.0,
+            "effective_date": "2024-01-01"
+          },
+          "reward_program": {
+            "program_name": "Infinia Reward Points",
+            "currency_name": "Reward Points",
+            "point_monetary_value_inr": 1.0,
+            "expiry_period_months": 36,
+            "redemption_fee_inr": 99,
+            "rules": [
+              {
+                "rule_type": "BASE",
+                "category": "GENERAL",
+                "multiplier": 1.0,
+                "point_rate_percent": 3.33,
+                "min_tx_amount": 150,
+                "channel": "ALL"
+              },
+              {
+                "rule_type": "ACCELERATED",
+                "category": "TRAVEL",
+                "multiplier": 5.0,
+                "point_rate_percent": 16.65,
+                "min_tx_amount": 150,
+                "cap_points": 10000,
+                "cap_period": "MONTHLY",
+                "channel": "ONLINE"
+              }
+            ],
+            "transfer_partners": [
+              {"partner_name": "Singapore Airlines KrisFlyer", "partner_type": "AIRLINE", "ratio_source": 1.0, "ratio_dest": 1.0, "min_transfer_points": 1000},
+              {"partner_name": "Accor Live Limitless", "partner_type": "HOTEL", "ratio_source": 1.0, "ratio_dest": 1.0, "min_transfer_points": 1000}
+            ]
+          },
+          "reward_exclusions": [
+            {"category_name": "Rent", "mcc_code": "6513", "reason": "Excluded from reward points accrual as per HDFC 2024 terms"},
+            {"category_name": "Fuel", "mcc_code": "5541", "reason": "Surcharge waiver applies, no reward points earned"}
+          ],
+          "lounge_access_rules": [
+            {"lounge_type": "AIRPORT_DOMESTIC", "free_visits_per_quarter": 99, "guest_allowed": true, "spend_condition_amount_inr": 0},
+            {"lounge_type": "AIRPORT_INTL", "free_visits_per_quarter": 99, "guest_allowed": true, "spend_condition_amount_inr": 0}
+          ],
+          "milestones": [
+            {"title": "Annual Spend Fee Waiver", "spend_threshold_inr": 1000000, "time_period_days": 365, "voucher_value_inr": 12500, "description": "100% Annual fee waived on spending INR 10 Lakhs in anniversary year"}
+          ]
+        }
+      ]
+    },
+    {
+      "slug": "sbi-cashback-card",
+      "bank_code": "SBI",
+      "network_code": "VISA",
+      "name": "Cashback SBI Card",
+      "tier": "MID_TIER",
+      "target_segment": "Online Shopping & Daily Utilities",
+      "is_active": true,
+      "versions": [
+        {
+          "version_name": "v2024.1",
+          "effective_from": "2024-01-01",
+          "effective_to": null,
+          "is_current": true,
+          "joining_fee": 999,
+          "annual_fee": 999,
+          "renewal_fee": 999,
+          "fee_waiver_spend_threshold": 200000,
+          "forex_markup_percent": 3.5,
+          "apr_percent": 42.0,
+          "source": {
+            "name": "SBI Card Cashback MITC 2024",
+            "url": "https://www.sbicard.com/en/personal/credit-cards/rewards/cashback-sbi-card.page",
+            "source_type": "OFFICIAL_DOCUMENT",
+            "verification_status": "HUMAN_VERIFIED",
+            "confidence_score": 1.0,
+            "effective_date": "2024-01-01"
+          },
+          "reward_program": {
+            "program_name": "SBI Direct Cashback",
+            "currency_name": "Cashback",
+            "point_monetary_value_inr": 1.0,
+            "expiry_period_months": 1,
+            "redemption_fee_inr": 0,
+            "rules": [
+              {
+                "rule_type": "BASE",
+                "category": "GENERAL",
+                "multiplier": 1.0,
+                "point_rate_percent": 1.0,
+                "min_tx_amount": 100,
+                "channel": "POS"
+              },
+              {
+                "rule_type": "ACCELERATED",
+                "category": "SHOPPING",
+                "multiplier": 5.0,
+                "point_rate_percent": 5.0,
+                "min_tx_amount": 100,
+                "cap_points": 5000,
+                "cap_period": "MONTHLY",
+                "channel": "ONLINE"
+              }
+            ],
+            "transfer_partners": []
+          },
+          "reward_exclusions": [
+            {"category_name": "Rent", "mcc_code": "6513", "reason": "Excluded from 5% online cashback"},
+            {"category_name": "Fuel", "mcc_code": "5541", "reason": "Excluded from cashback accrual"},
+            {"category_name": "Utilities", "mcc_code": "4900", "reason": "Excluded from 5% online cashback"}
+          ],
+          "lounge_access_rules": [
+            {"lounge_type": "AIRPORT_DOMESTIC", "free_visits_per_quarter": 1, "guest_allowed": false, "spend_condition_amount_inr": 0}
+          ],
+          "milestones": [
+            {"title": "Renewal Fee Waiver", "spend_threshold_inr": 200000, "time_period_days": 365, "voucher_value_inr": 999, "description": "Reversal of annual fee on INR 2L annual spend"}
+          ]
+        }
+      ]
+    },
+    {
+      "slug": "axis-atlas-credit-card",
+      "bank_code": "AXIS",
+      "network_code": "VISA",
+      "name": "Axis Bank Atlas Credit Card",
+      "tier": "PREMIUM",
+      "target_segment": "Frequent Travelers & Aviation Enthusiasts",
+      "is_active": true,
+      "versions": [
+        {
+          "version_name": "v2024.1",
+          "effective_from": "2024-01-01",
+          "effective_to": null,
+          "is_current": true,
+          "joining_fee": 5000,
+          "annual_fee": 5000,
+          "renewal_fee": 5000,
+          "fee_waiver_spend_threshold": 1500000,
+          "forex_markup_percent": 3.5,
+          "apr_percent": 42.0,
+          "source": {
+            "name": "Axis Bank Atlas Terms & Conditions 2024",
+            "url": "https://www.axisbank.com/retail/cards/credit-card/atlas-credit-card",
+            "source_type": "OFFICIAL_DOCUMENT",
+            "verification_status": "HUMAN_VERIFIED",
+            "confidence_score": 1.0,
+            "effective_date": "2024-01-01"
+          },
+          "reward_program": {
+            "program_name": "EDGE Miles",
+            "currency_name": "EDGE Miles",
+            "point_monetary_value_inr": 1.0,
+            "expiry_period_months": 36,
+            "redemption_fee_inr": 0,
+            "rules": [
+              {
+                "rule_type": "BASE",
+                "category": "GENERAL",
+                "multiplier": 1.0,
+                "point_rate_percent": 2.0,
+                "min_tx_amount": 100,
+                "channel": "ALL"
+              },
+              {
+                "rule_type": "ACCELERATED",
+                "category": "TRAVEL",
+                "multiplier": 2.5,
+                "point_rate_percent": 5.0,
+                "min_tx_amount": 100,
+                "cap_points": 10000,
+                "cap_period": "MONTHLY",
+                "channel": "ONLINE"
+              }
+            ],
+            "transfer_partners": [
+              {"partner_name": "Accor Live Limitless", "partner_type": "HOTEL", "ratio_source": 1.0, "ratio_dest": 2.0, "min_transfer_points": 500},
+              {"partner_name": "Singapore Airlines KrisFlyer", "partner_type": "AIRLINE", "ratio_source": 1.0, "ratio_dest": 2.0, "min_transfer_points": 500}
+            ]
+          },
+          "reward_exclusions": [
+            {"category_name": "Rent", "mcc_code": "6513", "reason": "Excluded from EDGE miles accrual"},
+            {"category_name": "Wallet Load", "mcc_code": "6540", "reason": "Excluded from EDGE miles accrual"}
+          ],
+          "lounge_access_rules": [
+            {"lounge_type": "AIRPORT_DOMESTIC", "free_visits_per_quarter": 2, "guest_allowed": true, "spend_condition_amount_inr": 50000, "spend_condition_period_days": 90},
+            {"lounge_type": "AIRPORT_INTL", "free_visits_per_quarter": 1, "guest_allowed": true, "spend_condition_amount_inr": 50000, "spend_condition_period_days": 90}
+          ],
+          "milestones": [
+            {"title": "Tier Upgrade Milestone", "spend_threshold_inr": 750000, "time_period_days": 365, "reward_points_bonus": 5000, "voucher_value_inr": 5000, "description": "Bonus 5,000 EDGE Miles on spending INR 7.5 Lakhs"}
+          ]
+        }
+      ]
+    },
+    {
+      "slug": "icici-amazon-pay",
+      "bank_code": "ICICI",
+      "network_code": "VISA",
+      "name": "Amazon Pay ICICI Bank Credit Card",
+      "tier": "ENTRY",
+      "target_segment": "Amazon Shoppers & General Spenders",
+      "is_active": true,
+      "versions": [
+        {
+          "version_name": "v2024.1",
+          "effective_from": "2024-01-01",
+          "effective_to": null,
+          "is_current": true,
+          "joining_fee": 0,
+          "annual_fee": 0,
+          "renewal_fee": 0,
+          "fee_waiver_spend_threshold": 0,
+          "forex_markup_percent": 3.5,
+          "apr_percent": 42.0,
+          "source": {
+            "name": "Amazon Pay ICICI Credit Card Tariff Guide",
+            "url": "https://www.icicibank.com/personal-banking/cards/credit-card/amazon-pay-credit-card",
+            "source_type": "OFFICIAL_DOCUMENT",
+            "verification_status": "HUMAN_VERIFIED",
+            "confidence_score": 1.0,
+            "effective_date": "2024-01-01"
+          },
+          "reward_program": {
+            "program_name": "Amazon Pay Balance Cashback",
+            "currency_name": "Amazon Pay Balance",
+            "point_monetary_value_inr": 1.0,
+            "expiry_period_months": null,
+            "redemption_fee_inr": 0,
+            "rules": [
+              {
+                "rule_type": "BASE",
+                "category": "GENERAL",
+                "multiplier": 1.0,
+                "point_rate_percent": 1.0,
+                "min_tx_amount": 100,
+                "channel": "ALL"
+              },
+              {
+                "rule_type": "ACCELERATED",
+                "category": "SHOPPING",
+                "multiplier": 5.0,
+                "point_rate_percent": 5.0,
+                "min_tx_amount": 100,
+                "channel": "ONLINE"
+              }
+            ],
+            "transfer_partners": []
+          },
+          "reward_exclusions": [
+            {"category_name": "Fuel", "mcc_code": "5541", "reason": "Surcharge waiver given, no reward accrual"}
+          ],
+          "lounge_access_rules": [],
+          "milestones": []
+        }
+      ]
+    }
+  ]
+}
