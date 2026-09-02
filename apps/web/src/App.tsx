@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import React, { useState, useEffect } from 'react';
 import {
   CreditCard, ShieldCheck, FileText, Calculator, Compass, PieChart,
