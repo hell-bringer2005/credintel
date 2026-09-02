@@ -28,7 +28,7 @@ interface AIInsights {
 const API_BASE = import.meta.env.VITE_API_URL || '/api/v1';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'explorer' | 'wallet' | 'compare' | 'calculator' | 'analyzer' | 'offers' | 'transfers' | 'admin' | 'card-detail'>('explorer');
+  const [activeTab, setActiveTab] = useState<'explorer' | 'wallet' | 'compare' | 'calculator' | 'analyzer' | 'offers' | 'transfers' | 'admin' | 'card-detail' | 'portfolio'>('explorer');
   const [cards, setCards] = useState<CardItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedBank, setSelectedBank] = useState<string>('ALL');
@@ -167,7 +167,7 @@ export default function App() {
         const data = await res.json();
         setGeminiAnalysis(data.gemini_analysis);
         if (data.pros_cons) {
-          const findings = [];
+          const findings: { severity: string; title: string; explanation: string; category: string }[] = [];
           if (data.pros_cons.pros) {
             data.pros_cons.pros.forEach((pro: string) => {
               findings.push({ severity: 'INFO', title: pro, explanation: '', category: 'pro' });
