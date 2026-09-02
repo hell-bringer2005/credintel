@@ -1,6 +1,6 @@
 """
 Enhanced Card Detail with AI Pros/Cons
-Adds Gemini-powered advantages/disadvantages to card detail endpoint
+Uses manual data first, then Gemini AI fallback
 """
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,6 +11,7 @@ from app.models.card import Card, CardVersion
 from app.models.reward import RewardProgram, RewardRule, RewardExclusion
 from app.models.benefit import LoungeAccessRule, Milestone
 from app.services.gemini import gemini_service
+from app.services.card_pros_cons import get_card_pros_cons
 
 router = APIRouter()
 
@@ -23,7 +24,7 @@ def get_card_full_detail(slug: str, db: Session = Depends(get_db)):
     - Reward program + rules
     - Lounge access rules
     - Milestones
-    - AI-generated pros/cons (if Gemini configured)
+    - AI-generated pros/cons (manual data + Gemini fallback)
     """
     card = db.query(Card).filter_by(slug=slug).first()
     if not card:
@@ -106,9 +107,11 @@ def get_card_full_detail(slug: str, db: Session = Depends(get_db)):
         "milestones": milestones,
     }
 
-    # Generate AI pros/cons if Gemini available
-    ai_insights = None
-    if gemini_service.available:
+    # Get pros/cons: manual data first, then Gemini fallback
+    ai_insights = get_card_pros_cons(slug, card_data)
+    
+    if not ai_insights and gemini_service.available:
+        # Fallback to Gemini if no manual data
         ai_insights = gemini_service.generate_pros_cons(card_data)
 
     return {

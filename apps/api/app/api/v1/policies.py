@@ -1,36 +1,55 @@
 """
-Policy Upload & Analysis API
-Handles PDF/text upload, Gemini analysis, and structured findings storage
+Policy Upload & Analysis API (Fixed for raw PDF paste)
+Handles PDF upload, raw PDF paste, text paste with proper decoding
 """
 
 import os
 import io
+import re
 import uuid
 import hashlib
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Body
 from sqlalchemy.orm import Session
-from pydantic import BaseModel
 from typing import List, Dict, Any, Optional
 from app.db.session import get_db
 from app.models.user import UserUploadedDocument, FinePrintFinding
 from app.services.gemini import gemini_service
+from app.services.nutrient_pdf import nutrient_service
+from app.services.tavily import tavily_service
 
 router = APIRouter()
 
 ALLOWED_EXTENSIONS = {".pdf", ".txt", ".docx"}
-ALLOWED_MIMES = {
-    "application/pdf",
-    "text/plain",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/msword",
-    "application/octet-stream",
-}
+
+
+def _extract_text_from_upload(filename: str, content: bytes) -> tuple[str, List[Dict]]:
+    """
+    Extract text from uploaded file.
+    Returns (full_text, pages).
+    """
+    ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    
+    if ext == ".pdf":
+        # Use Nutrient if available, else PyMuPDF
+        pages = _extract_pages_from_pdf(content)
+        full_text = "\n\n".join([p["text"] for p in pages])
+        return full_text, pages
+    elif ext == ".docx":
+        pages = _extract_pages_from_docx(content)
+        full_text = "\n\n".join([p["text"] for p in pages])
+        return full_text, pages
+    elif ext == ".txt":
+        text = content.decode("utf-8", errors="ignore")
+        pages = [{"page_number": 1, "text": text}]
+        return text, pages
+    else:
+        raise HTTPException(status_code=415, detail=f"Unsupported file type '{ext}'")
 
 
 def _extract_pages_from_pdf(content: bytes) -> List[Dict[str, Any]]:
-    """Extract per-page text from a PDF file using PyMuPDF."""
+    """Extract per-page text from PDF"""
     try:
-        import fitz  # PyMuPDF
+        import fitz
         doc = fitz.open(stream=content, filetype="pdf")
         pages = []
         for page_num in range(len(doc)):
@@ -44,50 +63,85 @@ def _extract_pages_from_pdf(content: bytes) -> List[Dict[str, Any]]:
 
 
 def _extract_pages_from_docx(content: bytes) -> List[Dict[str, Any]]:
-    """Extract text from a DOCX file."""
+    """Extract text from DOCX"""
     try:
         from docx import Document
         doc = Document(io.BytesIO(content))
         full_text = "\n".join(para.text for para in doc.paragraphs)
-        chunk_size = 1500
-        chunks = [full_text[i:i + chunk_size] for i in range(0, max(len(full_text), 1), chunk_size)]
-        return [{"page_number": i + 1, "text": chunk} for i, chunk in enumerate(chunks)]
+        return [{"page_number": 1, "text": full_text}]
     except Exception as e:
         raise HTTPException(status_code=422, detail=f"DOCX parsing failed: {str(e)}")
 
 
-def _extract_pages_from_txt(content: bytes) -> List[Dict[str, Any]]:
-    """Decode a plain-text file."""
-    try:
-        text = content.decode("utf-8", errors="ignore")
-        chunk_size = 1500
-        chunks = [text[i:i + chunk_size] for i in range(0, max(len(text), 1), chunk_size)]
-        return [{"page_number": i + 1, "text": chunk} for i, chunk in enumerate(chunks)]
-    except Exception as e:
-        raise HTTPException(status_code=422, detail=f"Text parsing failed: {str(e)}")
+def _is_raw_pdf_binary(text: str) -> bool:
+    """Check if text contains raw PDF binary markers"""
+    pdf_markers = ["%PDF-", "<</Linearized", "endobj", "endstream", "<</Type"]
+    binary_count = sum(1 for marker in pdf_markers if marker in text[:500])
+    return binary_count >= 2
 
 
-def _parse_upload(filename: str, content: bytes) -> List[Dict[str, Any]]:
-    """Route to correct parser based on file extension."""
-    ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    if ext == ".pdf":
-        return _extract_pages_from_pdf(content)
-    elif ext == ".docx":
-        return _extract_pages_from_docx(content)
-    elif ext == ".txt":
-        return _extract_pages_from_txt(content)
-    else:
-        raise HTTPException(
-            status_code=415,
-            detail=f"Unsupported file type '{ext}'. Please upload a .pdf, .docx, or .txt file."
-        )
+def _clean_raw_pdf_text(text: str) -> str:
+    """
+    Attempt to extract readable text from raw PDF binary paste.
+    PDFs contain text between 'BT' and 'ET' blocks or in streams.
+    """
+    # Try to extract readable text fragments
+    readable_parts = []
+    
+    # Extract text in parentheses (common in PDF text objects)
+    paren_texts = re.findall(r'\(([^)]+)\)', text)
+    for t in paren_texts:
+        if len(t) > 2 and t.isprintable() and not t.startswith('\\'):
+            readable_parts.append(t.decode('latin-1') if isinstance(t, bytes) else t)
+    
+    # Try to extract stream content
+    stream_pattern = rb'stream\s*(.*?)\s*endstream'
+    streams = re.findall(stream_pattern, text.encode('latin-1'), re.DOTALL)
+    for stream in streams:
+        try:
+            # Try zlib decompression
+            import zlib
+            decompressed = zlib.decompress(stream)
+            # Extract text from decompressed stream
+            text_fragments = re.findall(rb'[\x20-\x7E]{4,}', decompressed)
+            for frag in text_fragments:
+                readable_parts.append(frag.decode('ascii'))
+        except:
+            pass
+    
+    if readable_parts:
+        return "\n".join(readable_parts[:100])  # Limit to avoid spam
+    
+    return ""
 
 
-@router.post("/upload", summary="Upload Credit Card Policy Document (PDF / DOCX / TXT)")
+def _extract_text_from_pasted_content(content: str) -> str:
+    """
+    Handle pasted content that might be:
+    1. Plain text (MITC, T&C copy-paste) - use as-is
+    2. Raw PDF binary (%PDF-1.5...) - extract readable parts
+    3. Hex-encoded PDF - decode first
+    """
+    if not content:
+        return ""
+    
+    # Check for raw PDF binary
+    if _is_raw_pdf_binary(content):
+        cleaned = _clean_raw_pdf_text(content)
+        if cleaned:
+            return cleaned
+        else:
+            # Return a helpful message
+            return "[Raw PDF detected - please use the Upload PDF button for proper text extraction]"
+    
+    # Regular text
+    return content
+
+
+@router.post("/upload", summary="Upload Credit Card Policy Document")
 async def upload_policy_document(file: UploadFile = File(...), db: Session = Depends(get_db)):
     """
     Accepts a credit card policy document in PDF, DOCX, or TXT format.
-    Extracts text page-by-page, runs fine-print pattern detection, persists findings.
     """
     filename = file.filename or "document"
     ext = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
@@ -95,20 +149,17 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=415,
-            detail=f"Unsupported file type '{ext}'. Accepted formats: .pdf, .docx, .txt"
+            detail=f"Unsupported file type '{ext}'. Accepted: .pdf, .docx, .txt"
         )
 
     content = await file.read()
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
-    # Extract pages
-    pages = _parse_upload(filename, content)
-
-    # Total chars extracted for confirmation
-    total_chars = sum(len(p["text"]) for p in pages)
-
-    # Store upload record
+    # Extract text
+    full_text, pages = _extract_text_from_upload(filename, content)
+    
+    # Store in DB
     doc_obj = UserUploadedDocument(
         user_id="default_user_sandbox",
         file_name=filename,
@@ -120,10 +171,11 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
     db.add(doc_obj)
     db.flush()
 
-    # Run fine-print analysis
+    # Run analysis
     from app.services.policy_analyzer import PolicyAnalyzerService
     analyzer = PolicyAnalyzerService()
     findings = analyzer.analyze_document_pages(pages)
+    
     for f in findings:
         ff = FinePrintFinding(
             document_id=doc_obj.id,
@@ -143,12 +195,12 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
     return {
         "document_id": doc_obj.id,
         "file_name": filename,
-        "file_type": ext.lstrip(".").upper(),
         "pages_extracted": len(pages),
-        "characters_extracted": total_chars,
+        "characters_extracted": len(full_text),
         "status": "PROCESSED",
         "fine_print_findings_count": len(findings),
-        "findings": findings
+        "findings": findings,
+        "full_text": full_text[:5000],  # Truncate for response
     }
 
 
@@ -159,45 +211,62 @@ async def analyze_with_gemini(
     db: Session = Depends(get_db)
 ):
     """
-    Re-analyze an uploaded document with Gemini AI for deeper insights.
+    Analyze uploaded document with Gemini AI.
     """
     doc = db.query(UserUploadedDocument).filter_by(id=document_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
 
     if not gemini_service.available:
-        raise HTTPException(status_code=503, detail="Gemini API not configured. Set GEMINI_API_KEY in .env")
+        raise HTTPException(status_code=503, detail="Gemini API not configured.")
 
-    # Reconstruct full text from findings (or re-parse if needed)
     findings = db.query(FinePrintFinding).filter_by(document_id=doc.id).all()
-    full_text = "\n\n".join([
-        f.title + " " + f.explanation + " " + (f.excerpt_text or "")
-        for f in findings
-    ])
+    
+    # Build context from findings
+    context_parts = []
+    for f in findings:
+        part = f"[{f.severity}] {f.title}\n"
+        part += f"Category: {f.finding_category}\n"
+        part += f"Details: {f.explanation}\n"
+        if f.amount_or_rate:
+            part += f"Amount/Rate: {f.amount_or_rate}\n"
+        if f.excerpt_text:
+            part += f"Exact Text: {f.excerpt_text}\n"
+        context_parts.append(part)
+    
+    full_context = "\n\n".join(context_parts)
 
-    # Call Gemini for deep analysis
-    analysis = gemini_service.analyze_policy_pdf(full_text, card_name)
+    analysis = gemini_service.analyze_policy_pdf(full_context, card_name)
+
+    # Enrich with Tavily data if available
+    if tavily_service.available and card_name != "Unknown Card":
+        tavily_data = tavily_service.search_card_info(card_name)
+        if tavily_data.get("answer"):
+            analysis["tavily_summary"] = tavily_data["answer"]
 
     return {
         "document_id": document_id,
         "card_name": card_name,
         "gemini_analysis": analysis,
-        "analyzed_at": "2026-09-02T00:00:00"
+        "context_length": len(full_context),
     }
 
 
-@router.post("/pros-cons", summary="Generate AI pros/cons for a card")
-def generate_pros_cons(
-    card_data: Dict[str, Any] = Body(...),
-    db: Session = Depends(get_db)
-):
-    """
-    Use Gemini to generate human-readable pros/cons for a card.
-    """
+@router.post("/pros-cons", summary="Generate AI pros/cons")
+def generate_pros_cons(card_data: Dict[str, Any] = Body(...)):
+    """Generate AI pros/cons for a card"""
     if not gemini_service.available:
         raise HTTPException(status_code=503, detail="Gemini API not configured.")
-
+    
     result = gemini_service.generate_pros_cons(card_data)
+    
+    # Add manual data if available
+    from app.services.card_pros_cons import get_card_pros_cons
+    slug = card_data.get("slug", "")
+    manual = get_card_pros_cons(slug, card_data)
+    if manual and not result.get("pros"):
+        result = manual
+    
     return result
 
 
@@ -207,9 +276,7 @@ def ask_question(
     question: str = Body(...),
     db: Session = Depends(get_db)
 ):
-    """
-    Grounded Q&A using Gemini AI.
-    """
+    """Grounded Q&A"""
     if not gemini_service.available:
         raise HTTPException(status_code=503, detail="Gemini API not configured.")
 
@@ -218,50 +285,17 @@ def ask_question(
         raise HTTPException(status_code=404, detail="Document not found.")
 
     findings = db.query(FinePrintFinding).filter_by(document_id=doc.id).all()
-    context = "\n\n".join([
-        f.title + " " + f.explanation + " " + (f.excerpt_text or "")
-        for f in findings
-    ])
+    context = "\n\n".join([f"{f.title} {f.explanation}" for f in findings])
 
     result = gemini_service.answer_question(question, context)
     return result
 
 
-@router.post("/compare", summary="Compare Two Policy Documents")
-def compare_policies(
-    doc1_id: str = Body(...),
-    doc2_id: str = Body(...),
-    db: Session = Depends(get_db)
-):
-    """Compare two policy documents and extract high-impact diffs."""
-    doc1 = db.query(UserUploadedDocument).filter_by(id=doc1_id).first()
-    doc2 = db.query(UserUploadedDocument).filter_by(id=doc2_id).first()
-
-    if not doc1 or not doc2:
-        raise HTTPException(status_code=404, detail="One or both documents not found.")
-
-    f1 = db.query(FinePrintFinding).filter_by(document_id=doc1.id).all()
-    f2 = db.query(FinePrintFinding).filter_by(document_id=doc2.id).all()
-
-    p1 = [{"page_number": f.page_number or 1, "text": f"{f.title} {f.explanation} {f.excerpt_text}"} for f in f1]
-    p2 = [{"page_number": f.page_number or 1, "text": f"{f.title} {f.explanation} {f.excerpt_text}"} for f in f2]
-
-    from app.services.policy_analyzer import PolicyAnalyzerService
-    analyzer = PolicyAnalyzerService()
-    diff = analyzer.compare_two_documents(p1, p2)
-
-    return {
-        "doc1_name": doc1.file_name,
-        "doc2_name": doc2.file_name,
-        "comparison_result": diff
-    }
-
-
-@router.get("/{document_id}/findings", summary="Get Extracted Fine Print & Hidden Charges")
-def get_fine_print_findings(document_id: str, db: Session = Depends(get_db)):
+@router.get("/{document_id}/findings", summary="Get findings")
+def get_findings(document_id: str, db: Session = Depends(get_db)):
     doc = db.query(UserUploadedDocument).filter_by(id=document_id).first()
     if not doc:
-        raise HTTPException(status_code=404, detail=f"Document '{document_id}' not found.")
+        raise HTTPException(status_code=404, detail="Document not found.")
 
     findings = db.query(FinePrintFinding).filter_by(document_id=doc.id).all()
     return {
@@ -277,9 +311,45 @@ def get_fine_print_findings(document_id: str, db: Session = Depends(get_db)):
                 "explanation": f.explanation,
                 "amount_or_rate": f.amount_or_rate,
                 "page_number": f.page_number,
-                "section_title": f.section_title,
-                "excerpt_text": f.excerpt_text
             }
             for f in findings
         ]
+    }
+
+
+@router.post("/analyze-text", summary="Analyze pasted text (handles raw PDF)")
+async def analyze_text_directly(
+    text: str = Body(..., min_length=10),
+    card_name: str = Body(default="Unknown Card"),
+):
+    """
+    Analyze pasted text directly. Handles:
+    - Plain text (MITC, T&C paragraphs)
+    - Raw PDF binary paste (extracts readable parts)
+    """
+    if not gemini_service.available:
+        raise HTTPException(status_code=503, detail="Gemini API not configured.")
+    
+    # Clean the text (handle raw PDF paste)
+    cleaned_text = _extract_text_from_pasted_content(text)
+    
+    if not cleaned_text:
+        raise HTTPException(status_code=400, detail="Could not extract readable text. Please paste plain text.")
+    
+    # Check if it's the "raw PDF detected" message
+    if cleaned_text.startswith("[Raw PDF detected"):
+        raise HTTPException(
+            status_code=422,
+            detail="Raw PDF binary detected. Please use 'Upload PDF' button or paste readable text only."
+        )
+    
+    # Analyze with Gemini
+    analysis = gemini_service.analyze_policy_pdf(cleaned_text, card_name)
+    pros_cons = gemini_service.generate_pros_cons({"name": card_name, "raw_text": cleaned_text[:5000]})
+    
+    return {
+        "gemini_analysis": analysis,
+        "pros_cons": pros_cons,
+        "text_length": len(cleaned_text),
+        "was_cleaned": cleaned_text != text,
     }

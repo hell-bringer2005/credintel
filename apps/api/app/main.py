@@ -6,7 +6,7 @@ from app.db.base import Base
 from app.db.session import SessionLocal
 from app.services.seed_ingestion import SeedIngestionService
 
-from app.api.v1 import health, cards, comparison, rewards, admin, policies, recommendations, portfolio, transfers, lounges, ml_ranking, auth, card_detail, gemini_api
+from app.api.v1 import health, cards, comparison, rewards, admin, policies, recommendations, portfolio, transfers, lounges, ml_ranking, auth, card_detail, gemini_api, tavily_api
 
 # Import the separate routers
 from app.api.v1.lounges import lounges_router, milestones_router, offers_router
@@ -74,6 +74,7 @@ app.include_router(ml_ranking.router, prefix=f"{settings.API_V1_STR}/ml", tags=[
 app.include_router(auth.router, prefix=f"{settings.API_V1_STR}/auth", tags=["Authentication"])
 app.include_router(card_detail.router, prefix=f"{settings.API_V1_STR}/card-detail", tags=["Card Detail"])
 app.include_router(gemini_api.router, prefix=f"{settings.API_V1_STR}/gemini", tags=["Gemini AI"])
+app.include_router(tavily_api.router, prefix=f"{settings.API_V1_STR}/tavily", tags=["Tavily Search"])
 
 @app.get("/", tags=["Root"])
 def root():

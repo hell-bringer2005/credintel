@@ -47,7 +47,8 @@ class GeminiService:
     
     def analyze_policy_pdf(self, pdf_text: str, card_name: str = "Unknown Card") -> Dict[str, Any]:
         """
-        Analyze a credit card policy PDF and extract structured data
+        Analyze a credit card policy PDF and extract structured data.
+        Uses full text for comprehensive RAG-quality analysis.
         """
         system_prompt = """You are a credit card policy analyst. Extract structured data from policy documents.
         Always return valid JSON with the following structure:
@@ -84,10 +85,12 @@ class GeminiService:
             "fine_print": ["list of important conditions"]
         }"""
         
+        # Use full text - Gemini 1.5 Flash supports 1M token context
+        # No need to truncate for most policy documents
         prompt = f"""Analyze this credit card policy document for "{card_name}" and extract all key information.
         
         POLICY TEXT:
-        {pdf_text[:15000]}
+        {pdf_text}
         
         Return ONLY valid JSON, no other text."""
         
@@ -97,7 +100,6 @@ class GeminiService:
         
         # Clean response - extract JSON from markdown if needed
         try:
-            # Remove markdown code blocks if present
             json_str = response.strip()
             if json_str.startswith("```"):
                 json_str = re.sub(r'^```(?:json)?\s*', '', json_str)
