@@ -17,6 +17,9 @@ build/
 *.sqlite
 *.sqlite3
 
+# Git
+.worktrees/
+
 # IDE
 .vscode/
 .idea/
