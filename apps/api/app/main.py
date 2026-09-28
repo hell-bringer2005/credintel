@@ -1,4 +1,7 @@
+import os
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.db.session import engine
@@ -11,38 +14,15 @@ from app.api.v1 import health, cards, comparison, rewards, admin, policies, reco
 # Import the separate routers
 from app.api.v1.lounges import lounges_router, milestones_router, offers_router
 
-# Create tables if not exist
-Base.metadata.create_all(bind=engine)
 
-app = FastAPI(
-    title=settings.PROJECT_NAME,
-    version=settings.VERSION,
-    openapi_url=f"{settings.API_V1_STR}/openapi.json"
-)
-
-# Set CORS
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# Startup event: automatic seed data ingestion
-@app.on_event("startup")
-def startup_db_seed():
-    import os
+def _do_seed():
     if os.getenv("TESTING") == "true":
         return
     db = SessionLocal()
     try:
-        # Ingest seed JSON data
         service = SeedIngestionService()
         counts = service.ingest_all(db)
         print(f"Startup Seed Ingestion Complete: {counts}")
-
-        # Ingest CardAdvisor CSV dataset
         try:
             from app.services.cardadvisor_loader import CardAdvisorLoader
             csv_loader = CardAdvisorLoader()
@@ -56,6 +36,32 @@ def startup_db_seed():
         print(f"Startup Seed Ingestion warning: {e}")
     finally:
         db.close()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    _do_seed()
+    yield
+
+
+# Create tables if not exist
+Base.metadata.create_all(bind=engine)
+
+app = FastAPI(
+    title=settings.PROJECT_NAME,
+    version=settings.VERSION,
+    openapi_url=f"{settings.API_V1_STR}/openapi.json",
+    lifespan=lifespan
+)
+
+# Set CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # Include Routers
 app.include_router(health.router, prefix=settings.API_V1_STR, tags=["Health"])
@@ -78,8 +84,23 @@ app.include_router(tavily_api.router, prefix=f"{settings.API_V1_STR}/tavily", ta
 
 @app.get("/", tags=["Root"])
 def root():
+    # In the single-service deployment the React build is served by FastAPI.
+    web_index = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../web/dist/index.html"))
+    if os.path.exists(web_index):
+        return FileResponse(web_index)
     return {
         "message": "Welcome to the Indian Credit Card Intelligence Platform API",
         "docs_url": "/docs",
         "health_check": f"{settings.API_V1_STR}/health"
     }
+
+
+@app.get("/{path:path}", include_in_schema=False)
+def spa_fallback(path: str):
+    # Keep API routes above this catch-all; serve React routes from the same origin.
+    if path.startswith("api/"):
+        return {"detail": "Not Found"}
+    web_index = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../web/dist/index.html"))
+    if os.path.exists(web_index):
+        return FileResponse(web_index)
+    return {"detail": "Not Found"}

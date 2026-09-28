@@ -9,6 +9,7 @@ import re
 from typing import Dict, List, Any, Optional
 from datetime import datetime
 from app.core.config import settings
+from app.services.gemini import gemini_service
 
 
 class TavilyService:
@@ -42,24 +43,47 @@ class TavilyService:
             return None
     
     def search_card_offers(self, card_name: str) -> List[Dict[str, Any]]:
-        """Search for live offers for a specific card"""
+        """Search live offers. Returns an empty list when Tavily is unavailable."""
+        if not self.available:
+            return []
         query = f"{card_name} credit card offers discounts 2026 India"
         result = self._call_tavily(query)
-        
         if not result:
             return []
-        
         offers = []
         for item in result.get("results", []):
             offers.append({
                 "merchant": self._extract_merchant(item.get("title", "")),
-                "offer": item.get("content", "")[:200],
+                "offer": item.get("content", "")[:400],
                 "url": item.get("url", ""),
-                "source": "tavily"
+                "source": "tavily",
+                "live": True,
+                "verified": False,
             })
-        
         return offers
-    
+
+    def search_card_offers_with_fallback(self, card_name: str) -> tuple[List[Dict[str, Any]], str]:
+        """Tavily -> Gemini -> local seed fallback."""
+        if self.available:
+            offers = self.search_card_offers(card_name)
+            if offers:
+                return offers, "tavily"
+        offers = gemini_service.search_card_offers(card_name)
+        if offers:
+            return offers, "gemini_fallback"
+        return self._load_local_offers(card_name), "local_seed"
+
+    def _load_local_offers(self, card_name: str) -> List[Dict[str, Any]]:
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../.."))
+        path = os.path.join(root, "data", "reference", "offers_india.json")
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            offers = data.get("offers", data if isinstance(data, list) else [])
+            return [{**o, "source": "local_seed", "live": False, "verified": False} for o in offers]
+        except Exception:
+            return []
+
     def search_card_info(self, card_name: str) -> Dict[str, Any]:
         """Search for current card information"""
         query = f"{card_name} credit card fees rewards benefits 2026"

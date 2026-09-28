@@ -21,15 +21,14 @@ def search_live_offers(
     Search for live ongoing offers for a specific credit card.
     Uses Tavily API to search the web for current offers.
     """
-    if not tavily_service.available:
-        raise HTTPException(status_code=503, detail="Tavily API not configured. Set TAVILY_API_KEY in .env")
-    
-    offers = tavily_service.search_card_offers(card_name)
+    offers, source = tavily_service.search_card_offers_with_fallback(card_name)
     return {
         "card_name": card_name,
         "offers": offers,
         "total": len(offers),
-        "source": "tavily"
+        "source": source,
+        "live": source == "tavily",
+        "notice": "Live web results" if source == "tavily" else "Fallback results; verify current issuer terms before relying on them."
     }
 
 

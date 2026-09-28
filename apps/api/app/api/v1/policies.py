@@ -16,6 +16,7 @@ from app.models.user import UserUploadedDocument, FinePrintFinding
 from app.services.gemini import gemini_service
 from app.services.nutrient_pdf import nutrient_service
 from app.services.tavily import tavily_service
+from app.services.policy_rag import policy_rag
 
 router = APIRouter()
 
@@ -192,6 +193,12 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
 
     db.commit()
 
+    # Build a page-aware retrieval index for grounded Q&A.
+    try:
+        rag_stats = policy_rag.index_document(str(doc_obj.id), pages, filename)
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=f"Policy indexing failed: {e}")
+
     return {
         "document_id": doc_obj.id,
         "file_name": filename,
@@ -201,6 +208,7 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
         "fine_print_findings_count": len(findings),
         "findings": findings,
         "full_text": full_text[:5000],  # Truncate for response
+        "rag": rag_stats,
     }
 
 
@@ -277,18 +285,53 @@ def ask_question(
     db: Session = Depends(get_db)
 ):
     """Grounded Q&A"""
-    if not gemini_service.available:
-        raise HTTPException(status_code=503, detail="Gemini API not configured.")
-
     doc = db.query(UserUploadedDocument).filter_by(id=document_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
 
-    findings = db.query(FinePrintFinding).filter_by(document_id=doc.id).all()
-    context = "\n\n".join([f"{f.title} {f.explanation}" for f in findings])
+    retrieved = policy_rag.retrieve(str(document_id), question, top_k=6)
+    if not retrieved:
+        return {
+            "answer": "I couldn't find enough relevant text in the uploaded policy to verify that.",
+            "confidence": 0.0,
+            "citations": [],
+            "retrieved_chunks": 0,
+        }
 
-    result = gemini_service.answer_question(question, context)
+    context_parts = []
+    for item in retrieved:
+        context_parts.append(
+            f"SOURCE: {item['file_name']} | PAGE: {item['page_number']} | RELEVANCE: {item['relevance']}\n{item['text']}"
+        )
+    context = "\n\n---\n\n".join(context_parts)
+
+    if gemini_service.available:
+        result = gemini_service.answer_question(question, context)
+    else:
+        result = {
+            "answer": "Gemini is not configured, so here are the most relevant passages from your uploaded policy.",
+            "confidence": round(max((x["relevance"] for x in retrieved), default=0.0), 2),
+        }
+    result["citations"] = [
+        {
+            "page_number": item["page_number"],
+            "file_name": item["file_name"],
+            "text_span": item["text"][:500],
+            "relevance": item["relevance"],
+        }
+        for item in retrieved
+    ]
+    result["retrieved_chunks"] = len(retrieved)
+    result["rag"] = True
     return result
+
+
+@router.get("/{document_id}/rag-status", summary="Get policy RAG status")
+def rag_status(document_id: str, db: Session = Depends(get_db)):
+    doc = db.query(UserUploadedDocument).filter_by(id=document_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return {"document_id": document_id, **policy_rag.get_stats(str(document_id))}
 
 
 @router.get("/{document_id}/findings", summary="Get findings")

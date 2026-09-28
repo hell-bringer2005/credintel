@@ -1,0 +1,13 @@
+{
+  "description": "Demo fallback offer catalogue derived from the project's existing offer templates. Not live; verify with issuer before use.",
+  "offers": [
+    {"issuer":"HDFC Bank","merchant":"Amazon","offer_type":"INSTANT_DISCOUNT","discount_percent":10,"max_discount_inr":500,"min_spend_inr":2000,"valid_till":"2026-09-30","terms":"Valid once per card per month","source_url":"https://www.hdfcbank.com/personal/pay/cards/credit-cards/offers"},
+    {"issuer":"HDFC Bank","merchant":"Flipkart","offer_type":"INSTANT_DISCOUNT","discount_percent":10,"max_discount_inr":750,"min_spend_inr":3000,"valid_till":"2026-09-30","terms":"Valid on Mondays only","source_url":"https://www.hdfcbank.com/personal/pay/cards/credit-cards/offers"},
+    {"issuer":"HDFC Bank","merchant":"Swiggy","offer_type":"CASHBACK","discount_percent":15,"max_discount_inr":150,"min_spend_inr":400,"valid_till":"2026-10-15","terms":"Valid on weekends","source_url":"https://www.hdfcbank.com/personal/pay/cards/credit-cards/offers"},
+    {"issuer":"ICICI Bank","merchant":"Myntra","offer_type":"INSTANT_DISCOUNT","discount_percent":15,"max_discount_inr":1000,"min_spend_inr":3000,"valid_till":"2026-09-30","terms":"Valid once per card","source_url":"https://www.icicibank.com/Personal-Banking/cards/credit-card/offers"},
+    {"issuer":"ICICI Bank","merchant":"BigBasket","offer_type":"CASHBACK","discount_percent":20,"max_discount_inr":400,"min_spend_inr":1500,"valid_till":"2026-10-31","terms":"Valid on first Tuesday of month","source_url":"https://www.icicibank.com/Personal-Banking/cards/credit-card/offers"},
+    {"issuer":"SBI Card","merchant":"Ajio","offer_type":"INSTANT_DISCOUNT","discount_percent":10,"max_discount_inr":750,"min_spend_inr":2500,"valid_till":"2026-09-30","terms":"Valid on orders above ₹2,500","source_url":"https://www.sbicard.com/en/personal/offers.page"},
+    {"issuer":"SBI Card","merchant":"Reliance Digital","offer_type":"INSTANT_DISCOUNT","discount_percent":10,"max_discount_inr":1500,"min_spend_inr":5000,"valid_till":"2026-10-15","terms":"Valid on EMI transactions","source_url":"https://www.sbicard.com/en/personal/offers.page"},
+    {"issuer":"Axis Bank","merchant":"Nykaa","offer_type":"INSTANT_DISCOUNT","discount_percent":15,"max_discount_inr":500,"min_spend_inr":2000,"valid_till":"2026-09-30","terms":"Valid on beauty & personal care","source_url":"https://www.axisbank.com/retail/cards/credit-card/offers"}
+  ]
+}

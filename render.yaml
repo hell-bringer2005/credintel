@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: credintel-api
+    name: credintel
     runtime: docker
     dockerfilePath: ./Dockerfile
     plan: free

@@ -55,6 +55,10 @@ export default function App() {
   const [qaAnswer, setQaAnswer] = useState<any>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [geminiAnalysis, setGeminiAnalysis] = useState<any>(null);
+  const [policyDocumentId, setPolicyDocumentId] = useState<string | null>(null);
+  const [policyQuestion, setPolicyQuestion] = useState('What are the reward exclusions and caps?');
+  const [policyAnswer, setPolicyAnswer] = useState<any>(null);
+  const [askingPolicy, setAskingPolicy] = useState(false);
   
   // Compare state
   const [compareSlugs, setCompareSlugs] = useState<string[]>(['hdfc-infinia-metal', 'sbi-cashback-card']);
@@ -220,6 +224,8 @@ export default function App() {
       if (xhr.status === 200) {
         const data = JSON.parse(xhr.responseText);
         setAnalyzerFindings(data.findings || []);
+        setPolicyDocumentId(data.document_id || null);
+        setPolicyAnswer(null);
         setIsUploading(false);
         
         if (geminiAvailable && data.document_id) {
@@ -250,6 +256,25 @@ export default function App() {
     
     xhr.open('POST', `${API_BASE}/policies/upload`);
     xhr.send(formData);
+  };
+
+  const askPolicy = async () => {
+    if (!policyDocumentId || !policyQuestion.trim()) return;
+    setAskingPolicy(true);
+    setPolicyAnswer(null);
+    try {
+      const res = await fetch(`${API_BASE}/policies/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ document_id: policyDocumentId, question: policyQuestion })
+      });
+      const data = await res.json();
+      if (res.ok) setPolicyAnswer(data);
+      else alert(data.detail || 'Policy question failed');
+    } catch (e) {
+      console.error(e);
+      alert('Policy question failed. Please try again.');
+    } finally { setAskingPolicy(false); }
   };
 
   const runComparison = async () => {
@@ -482,12 +507,45 @@ export default function App() {
                   {uploadedFileName && !isUploading && (
                     <div className="flex items-center justify-between p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
                       <span className="text-sm text-emerald-300">📄 {uploadedFileName}</span>
-                      <button onClick={() => { setUploadedFileName(''); setUploadedFile(null); setAnalyzerFindings([]); setGeminiAnalysis(null); }} className="text-slate-400 hover:text-red-400"><X className="w-4 h-4" /></button>
+                      <button onClick={() => { setUploadedFileName(''); setUploadedFile(null); setAnalyzerFindings([]); setGeminiAnalysis(null); setPolicyDocumentId(null); setPolicyAnswer(null); }} className="text-slate-400 hover:text-red-400"><X className="w-4 h-4" /></button>
                     </div>
                   )}
                 </div>
               )}
             </div>
+            {policyDocumentId && (
+              <div className="glass-panel p-8 rounded-3xl space-y-5 border border-cyan-500/20">
+                <div>
+                  <h3 className="text-lg font-black text-white flex items-center gap-2"><Search className="w-5 h-5 text-cyan-400" />Policy Q&A — RAG</h3>
+                  <p className="text-xs text-slate-400 mt-1">Questions are answered from retrieved passages of the uploaded document, with page citations.</p>
+                </div>
+                <div className="flex flex-col md:flex-row gap-3">
+                  <input value={policyQuestion} onChange={e => setPolicyQuestion(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') askPolicy(); }} className="flex-1 px-4 py-3 rounded-xl bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500" placeholder="Ask about fees, rewards, lounge rules, exclusions..." />
+                  <button onClick={askPolicy} disabled={askingPolicy || !policyQuestion.trim()} className="px-6 py-3 rounded-xl bg-cyan-500 text-slate-950 font-extrabold disabled:opacity-50">{askingPolicy ? 'Searching policy...' : 'Ask Policy'}</button>
+                </div>
+                {policyAnswer && (
+                  <div className="space-y-4">
+                    <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800">
+                      <div className="text-sm text-slate-200 whitespace-pre-wrap leading-6">{policyAnswer.answer}</div>
+                    </div>
+                    {policyAnswer.citations?.length > 0 && (
+                      <div>
+                        <h4 className="text-sm font-bold text-cyan-300 mb-2">Sources from your PDF</h4>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {policyAnswer.citations.map((c: any, i: number) => (
+                            <div key={i} className="p-4 rounded-xl bg-cyan-500/5 border border-cyan-500/20">
+                              <div className="text-xs font-bold text-cyan-400">Page {c.page_number} · relevance {Math.round((c.relevance || 0) * 100)}%</div>
+                              <p className="text-xs text-slate-400 mt-2 line-clamp-4">{c.text_span}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {geminiAnalysis && (
               <div className="glass-panel p-8 rounded-3xl space-y-4">
                 <h3 className="text-lg font-bold text-white flex items-center space-x-2"><Sparkles className="w-5 h-5 text-purple-400" /><span>Gemini AI Analysis</span></h3>
@@ -543,9 +601,9 @@ export default function App() {
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {liveOffers.map((offer, idx) => (
                   <div key={idx} className="glass-panel p-5 rounded-2xl border border-amber-500/20">
-                    <div className="flex items-center justify-between mb-2"><span className="text-xs font-bold text-amber-400">Live Offer</span><span className="text-xs text-slate-400 flex items-center"><Clock className="w-3 h-3 mr-1" />Tavily</span></div>
+                    <div className="flex items-center justify-between mb-2"><span className={`text-xs font-bold ${offer.live ? 'text-emerald-400' : 'text-amber-400'}`}>{offer.live ? 'Live Offer' : 'Fallback Offer'}</span><span className={`text-xs flex items-center ${offer.live ? 'text-emerald-400' : 'text-amber-400'}`}><Clock className="w-3 h-3 mr-1" />{offer.source || 'fallback'}</span></div>
                     <h3 className="text-lg font-bold text-white">{offer.merchant}</h3>
-                    <p className="text-sm text-slate-300 my-2">{offer.offer?.slice(0, 150)}</p>
+                    <p className="text-sm text-slate-300 my-2">{offer.offer?.slice(0, 180) || offer.conditions || offer.terms}</p>{!offer.live && <p className="text-[10px] text-amber-400 mt-2">Fallback result — verify current issuer terms.</p>}
                     {offer.url && <a href={offer.url} target="_blank" rel="noopener noreferrer" className="text-xs text-emerald-400 hover:text-emerald-300">View Details →</a>}
                   </div>
                 ))}

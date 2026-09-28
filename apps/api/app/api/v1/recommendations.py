@@ -11,12 +11,14 @@ router = APIRouter()
 class RecommendationRequest(BaseModel):
     monthly_spending: Dict[str, float] = Field(
         ...,
-        example={"TRAVEL": 40000, "DINING": 20000, "SHOPPING": 30000, "GENERAL": 20000}
+        json_schema_extra={
+            "example": {"TRAVEL": 40000, "DINING": 20000, "SHOPPING": 30000, "GENERAL": 20000}
+        }
     )
-    monthly_income_inr: float = Field(150000, example=150000)
-    annual_fee_tolerance_inr: float = Field(5000, example=5000)
-    travel_frequency: str = Field("MODERATE", example="HIGH")
-    existing_card_slugs: Optional[List[str]] = Field(default=[], example=["sbi-cashback-card"])
+    monthly_income_inr: float = Field(150000, json_schema_extra={"example": 150000})
+    annual_fee_tolerance_inr: float = Field(5000, json_schema_extra={"example": 5000})
+    travel_frequency: str = Field("MODERATE", json_schema_extra={"example": "HIGH"})
+    existing_card_slugs: Optional[List[str]] = Field(default=[], json_schema_extra={"example": ["sbi-cashback-card"]})
 
 
 @router.post("", summary="Get Personalized Explainable Card Recommendations")

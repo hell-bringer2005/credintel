@@ -100,7 +100,7 @@ class DataQualityAuditor:
                             "issue": f"Missing provenance source for rule {r.rule_type}:{r.category}"
                         })
                     else:
-                        source = self.session.query(Source).get(r.source_id)
+                        source = self.session.get(Source, r.source_id)
                         if source and source.verification_status == "UNVERIFIED":
                             issues.append({
                                 "severity": "INFO",

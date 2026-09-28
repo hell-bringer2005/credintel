@@ -14,7 +14,7 @@ router = APIRouter()
 
 
 class GeminiCardSearch(BaseModel):
-    card_name: str = Field(..., example="HDFC Infinia Metal")
+    card_name: str = Field(..., json_schema_extra={"example": "HDFC Infinia Metal"})
 
 
 class GeminiRewardExplain(BaseModel):

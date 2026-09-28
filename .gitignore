@@ -1,5 +1,7 @@
 # Environment
 .env
+.env.*
+!.env.example
 .venv/
 venv/
 *.env
@@ -36,3 +38,7 @@ node_modules/
 # Logs
 *.log
 logs/
+
+# Build output
+dist/
+out/

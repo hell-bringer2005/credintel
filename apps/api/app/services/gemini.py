@@ -170,6 +170,35 @@ class GeminiService:
         
         return {"answer": response, "confidence": 0.85}
     
+    def search_card_offers(self, card_name: str) -> List[Dict[str, Any]]:
+        """Fallback offer intelligence when Tavily is unavailable.
+
+        This is NOT a live web search. Results are explicitly marked as Gemini
+        fallback so the UI can warn users to verify current issuer terms.
+        """
+        system_prompt = """You are an assistant helping structure credit-card offers for India.
+Do not claim an offer is live or verified. If you are uncertain, omit the offer.
+Return ONLY JSON in this form: {\"offers\":[{\"merchant\":\"\",\"offer\":\"\",\"conditions\":\"\",\"confidence\":0.0}]}"""
+        prompt = f"""List a few commonly documented merchant offers or benefit patterns associated with {card_name} in India.
+These are fallback knowledge only, not live verification. Prefer issuer/merchant promotions you are confident about.
+Return JSON only."""
+        response = self._call_gemini(prompt, system_prompt)
+        if not response:
+            return []
+        try:
+            text = response.strip()
+            if text.startswith("```"):
+                text = re.sub(r'^```(?:json)?\s*', '', text)
+                text = re.sub(r'\s*```$', '', text)
+            data = json.loads(text)
+            offers = data.get("offers", []) if isinstance(data, dict) else []
+            return [
+                {**o, "source": "gemini_fallback", "live": False, "verified": False, "url": ""}
+                for o in offers if isinstance(o, dict) and o.get("merchant")
+            ]
+        except Exception:
+            return []
+
     def search_card_info(self, card_name: str) -> Dict[str, Any]:
         """
         Use Gemini to search for current card information

@@ -100,3 +100,9 @@ apps/
 ## License
 
 MIT License
+
+## Emergency deployment (free Render web service)
+
+CredIntel can now be deployed as a **single Render Docker web service**: the React/Vite frontend is built into the same container and served by FastAPI, so no separate frontend host is required. Set `GEMINI_API_KEY` and optionally `TAVILY_API_KEY` in Render's environment variables. The app uses `/api/v1` on the same origin.
+
+Free hosting caveats: Render free web services can spin down after 15 minutes of inactivity and have an ephemeral filesystem. Uploaded policy/RAG files are therefore demo/session data and should not be treated as permanent storage. See Render's current free-service documentation for limits.

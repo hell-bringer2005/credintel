@@ -9,14 +9,16 @@ router = APIRouter()
 
 
 class RewardCalculationRequest(BaseModel):
-    card_slug: str = Field(..., example="hdfc-infinia-metal")
+    card_slug: str = Field(..., json_schema_extra={"example": "hdfc-infinia-metal"})
     monthly_spending: Dict[str, float] = Field(
         ...,
-        example={
-            "TRAVEL": 50000,
-            "FOOD": 20000,
-            "RENT": 30000,
-            "GENERAL": 40000
+        json_schema_extra={
+            "example": {
+                "TRAVEL": 50000,
+                "FOOD": 20000,
+                "RENT": 30000,
+                "GENERAL": 40000
+            }
         }
     )
 
