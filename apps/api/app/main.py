@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from app.core.config import settings
 from app.db.session import engine
 from app.db.base import Base
@@ -13,6 +14,10 @@ from app.api.v1 import health, cards, comparison, rewards, admin, policies, reco
 
 # Import the separate routers
 from app.api.v1.lounges import lounges_router, milestones_router, offers_router
+
+# Resolve the React build directory
+WEB_DIST = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../web/dist"))
+ASSETS_DIR = os.path.join(WEB_DIST, "assets")
 
 
 def _do_seed():
@@ -82,10 +87,14 @@ app.include_router(card_detail.router, prefix=f"{settings.API_V1_STR}/card-detai
 app.include_router(gemini_api.router, prefix=f"{settings.API_V1_STR}/gemini", tags=["Gemini AI"])
 app.include_router(tavily_api.router, prefix=f"{settings.API_V1_STR}/tavily", tags=["Tavily Search"])
 
+# Mount static assets (JS, CSS, images) — must be before the SPA fallback
+if os.path.isdir(ASSETS_DIR):
+    app.mount("/assets", StaticFiles(directory=ASSETS_DIR), name="assets")
+
 @app.get("/", tags=["Root"])
 def root():
     # In the single-service deployment the React build is served by FastAPI.
-    web_index = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../web/dist/index.html"))
+    web_index = os.path.join(WEB_DIST, "index.html")
     if os.path.exists(web_index):
         return FileResponse(web_index)
     return {
@@ -98,9 +107,9 @@ def root():
 @app.get("/{path:path}", include_in_schema=False)
 def spa_fallback(path: str):
     # Keep API routes above this catch-all; serve React routes from the same origin.
-    if path.startswith("api/"):
+    if path.startswith("api/") or path.startswith("assets/"):
         return {"detail": "Not Found"}
-    web_index = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../web/dist/index.html"))
+    web_index = os.path.join(WEB_DIST, "index.html")
     if os.path.exists(web_index):
         return FileResponse(web_index)
     return {"detail": "Not Found"}
