@@ -30,7 +30,7 @@ services:
 
   api:
     build:
-      context: ./apps/api
+      context: .
       dockerfile: Dockerfile
     container_name: credit_card_api
     restart: always

@@ -1,19 +1,23 @@
-# Git
+# Version control
 .git
 .gitignore
-
-# Environment
-.env
-.venv/
-venv/
-*.env
 
 # Python
 __pycache__/
 *.py[cod]
+*$py.class
 *.egg-info/
 dist/
 build/
+.venv/
+venv/
+*.env
+!.env.example
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
 
 # Node
 node_modules/
@@ -21,11 +25,26 @@ node_modules/
 # IDE
 .vscode/
 .idea/
+*.swp
+*.swo
 
 # OS
 .DS_Store
 Thumbs.db
 
-# Docs
-docs/
-*.md
+# Logs
+*.log
+logs/
+
+# RAG runtime data
+data/rag/
+
+# Test cache
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Docker
+docker-compose.yml
+Dockerfile
+.dockerignore
