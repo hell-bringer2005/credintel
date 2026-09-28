@@ -39,6 +39,9 @@ node_modules/
 *.log
 logs/
 
+# RAG runtime data
+data/rag/
+
 # Build output
 dist/
 out/
