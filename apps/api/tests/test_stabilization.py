@@ -45,3 +45,19 @@ def test_imported_rules_are_not_fabricated(db):
     assert len(rp.rules) == 1
     assert rp.rules[0].source.verification_status == "UNVERIFIED"
     assert rp.rules[0].source.source_type == "THIRD_PARTY_DATASET"
+
+
+def test_account_wallet_isolated(client):
+    first = {"email": "wallet1@example.com", "password": "test-wallet-password", "full_name": "First"}
+    second = {**first, "email": "wallet2@example.com"}
+    assert client.post("/api/v1/auth/register", json=first).status_code == 200
+    assert client.put("/api/v1/auth/wallet", json={"card_slugs": ["hdfc-infinia-metal"]}).status_code == 200
+    assert client.get("/api/v1/auth/wallet").json()["card_slugs"] == ["hdfc-infinia-metal"]
+    with TestClient(app) as other:
+        assert other.get("/api/v1/auth/wallet").status_code == 401
+        assert other.post("/api/v1/auth/register", json=second).status_code == 200
+        assert other.get("/api/v1/auth/wallet").json()["card_slugs"] == []
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    assert client.get("/api/v1/auth/wallet").status_code == 401
+    assert client.post("/api/v1/auth/login", json={"email": first["email"], "password": first["password"]}).status_code == 200
+    assert client.get("/api/v1/auth/wallet").json()["card_slugs"] == ["hdfc-infinia-metal"]

@@ -28,7 +28,7 @@ interface AIInsights {
 const API_BASE = import.meta.env.VITE_API_URL || '/api/v1';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'explorer' | 'wallet' | 'compare' | 'calculator' | 'analyzer' | 'offers' | 'transfers' | 'admin' | 'card-detail' | 'portfolio' | 'lounges' | 'recommendations'>('explorer');
+  const [activeTab, setActiveTab] = useState<'explorer' | 'wallet' | 'compare' | 'calculator' | 'analyzer' | 'offers' | 'transfers' | 'admin' | 'card-detail' | 'portfolio' | 'lounges' | 'recommendations' | 'account'>('explorer');
   const [cards, setCards] = useState<CardItem[]>([]);
   const [visibleCards, setVisibleCards] = useState(24);
   const [pickerSearch, setPickerSearch] = useState('');
@@ -50,8 +50,16 @@ export default function App() {
   const [geminiAvailable, setGeminiAvailable] = useState(false);
   
   // Wallet state
+  const [account, setAccount] = useState<any>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [registerMode, setRegisterMode] = useState(false);
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authName, setAuthName] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const readGuestWallet = (): string[] => { try { const v = JSON.parse(localStorage.getItem('credintel-wallet') || '[]'); return Array.isArray(v) ? v.filter((s: unknown) => typeof s === 'string') : []; } catch { return []; } };
   const [walletCards, setWalletCards] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem('credintel-wallet') || '[]'); return Array.isArray(v) ? v.filter((s: unknown) => typeof s === 'string') : []; } catch { return []; } });
-  useEffect(() => { try { localStorage.setItem('credintel-wallet', JSON.stringify(walletCards)); } catch { /* storage unavailable */ } }, [walletCards]);
+  useEffect(() => { if (authReady && !account) { try { localStorage.setItem('credintel-wallet', JSON.stringify(walletCards)); } catch { /* storage unavailable */ } } }, [walletCards, account, authReady]);
   const [walletSearch, setWalletSearch] = useState('');
   const [showCardPicker, setShowCardPicker] = useState(false);
   
@@ -101,13 +109,54 @@ export default function App() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
 
-  useEffect(() => { fetchCards(); checkGeminiStatus(); }, []);
+  useEffect(() => { fetchCards(); checkGeminiStatus(); loadAccount(); }, []);
   useEffect(() => { if (activeTab === 'transfers') fetchTransfers(); }, [activeTab]);
   useEffect(() => { if (activeTab === 'admin') fetchDataQuality(); }, [activeTab]);
   useEffect(() => { if (activeTab === 'lounges') fetchLounges(); }, [activeTab]);
 
   useEffect(() => { setVisibleCards(24); }, [searchQuery, selectedBank, selectedTier]);
   useEffect(() => { setFeatureError(''); setPickerSearch(''); }, [activeTab]);
+  const loadAccount = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/auth/me`, {credentials:'include'});
+      if (res.ok) {
+        const user = await res.json();
+        const wallet = await fetch(`${API_BASE}/auth/wallet`, {credentials:'include'});
+        if (!wallet.ok) throw new Error();
+        setWalletCards((await wallet.json()).card_slugs || []);
+        setAccount(user);
+      } else if (res.status === 401) {
+        setAccount(null); setWalletCards(readGuestWallet());
+      } else throw new Error();
+    } catch { setFeatureError('Account service unavailable.'); }
+    finally { setAuthReady(true); }
+  };
+  const submitAuth = async (event: React.FormEvent) => {
+    event.preventDefault(); setAuthBusy(true); setFeatureError('');
+    try {
+      const res = await fetch(`${API_BASE}/auth/${registerMode?'register':'login'}`, {method:'POST', credentials:'include', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email:authEmail,password:authPassword,full_name:authName})});
+      if (!res.ok) throw new Error('Login or registration failed. Check your email and password.');
+      setAuthPassword(''); setPolicyDocumentId(null); setPolicyAnswer(null); setAnalyzerFindings([]); setGeminiAnalysis(null);
+      await loadAccount();
+    } catch (e) { setFeatureError(e instanceof Error ? e.message : 'Authentication failed.'); }
+    finally { setAuthBusy(false); }
+  };
+  const signOut = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/auth/logout`, {method:'POST',credentials:'include'});
+      if (!res.ok) throw new Error();
+      setAccount(null); setWalletCards(readGuestWallet()); setPolicyDocumentId(null); setPolicyAnswer(null); setAnalyzerFindings([]); setGeminiAnalysis(null);
+    } catch { setFeatureError('Sign out failed. Try again.'); }
+  };
+  const updateWallet = async (next: string[]) => {
+    if (!authReady) return;
+    if (!account) { setWalletCards(next); return; }
+    try {
+      const res = await fetch(`${API_BASE}/auth/wallet`, {method:'PUT',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({card_slugs:next})});
+      if (!res.ok) throw new Error();
+      setWalletCards((await res.json()).card_slugs);
+    } catch { setFeatureError('Could not save wallet.'); }
+  };
   const runRecommendations = async () => {
     setFeatureError(''); setRecommendations(null);
     try {
@@ -382,13 +431,13 @@ export default function App() {
 
   const addToWallet = (slug: string) => {
     if (!walletCards.includes(slug)) {
-      setWalletCards([...walletCards, slug]);
+      void updateWallet([...walletCards, slug]);
     }
     setShowCardPicker(false);
   };
 
   const removeFromWallet = (slug: string) => {
-    setWalletCards(walletCards.filter(s => s !== slug));
+    void updateWallet(walletCards.filter(s => s !== slug));
   };
 
   const walletCardObjects = cards.filter(c => walletCards.includes(c.slug));
@@ -421,6 +470,7 @@ export default function App() {
               { id: 'offers', label: 'Offers', icon: Tag },
               { id: 'transfers', label: 'Transfers', icon: Plane },
               { id: 'admin', label: 'Quality', icon: ShieldCheck },
+              { id: 'account', label: account ? 'Account' : 'Sign in', icon: ShieldCheck },
             ].map(tab => {
               const Icon = tab.icon;
               return (<button key={tab.id} onClick={() => setActiveTab(tab.id as any)} className={`shrink-0 flex items-center space-x-2 px-3 py-2 rounded-lg text-sm font-medium transition-all ${activeTab === tab.id ? 'bg-slate-800 text-emerald-400 border border-slate-700 shadow-inner' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'}`}><Icon className="w-4 h-4" /><span>{tab.label}</span></button>);
@@ -828,6 +878,19 @@ export default function App() {
             {loungeResults && <div><p className="text-xs text-amber-300">Unverified web results; check official eligibility.</p>{loungeResults.length===0 && <p>No results.</p>}{loungeResults.map((r,i)=><div key={i} className="p-3 border-b border-slate-700"><p>{r.name}</p><p className="text-sm text-slate-400">{r.details}</p></div>)}</div>}
             <h3 className="font-bold">Catalogue lounge rules</h3>
             {lounges.filter(r=>!loungeCard||r.card_name===loungeCard).map((r,i)=><p key={i} className="text-sm">{r.card_name}: {r.lounge_type} — {r.free_visits_per_quarter} visits/quarter; qualifying spend ₹{r.spend_condition_amount_inr}</p>)}
+          </div>
+        )}
+        {activeTab === 'account' && (
+          <div className="glass-panel p-6 rounded-3xl max-w-lg space-y-4">
+            <h2 className="text-2xl font-bold">{account ? 'Your account' : registerMode ? 'Create account' : 'Sign in'}</h2>
+            {account ? <><p>{account.full_name}</p><p className="text-slate-400">{account.email}</p><p className="text-sm">Your card selections are saved to your account. Do not enter card numbers or statements containing personal information.</p><button onClick={signOut} className="text-emerald-400">Sign out</button></> :
+              <form onSubmit={submitAuth} className="space-y-4">
+                {registerMode && <label className="block">Name <input required value={authName} onChange={e=>setAuthName(e.target.value)} className="block w-full bg-slate-900 rounded p-2"/></label>}
+                <label className="block">Email <input required type="email" value={authEmail} onChange={e=>setAuthEmail(e.target.value)} className="block w-full bg-slate-900 rounded p-2"/></label>
+                <label className="block">Password <input required type="password" minLength={registerMode?10:1} value={authPassword} onChange={e=>setAuthPassword(e.target.value)} className="block w-full bg-slate-900 rounded p-2"/></label>
+                <button disabled={authBusy} type="submit" className="bg-emerald-500 text-slate-950 p-2 rounded">{registerMode?'Register':'Sign in'}</button>
+                <button type="button" onClick={()=>setRegisterMode(v=>!v)} className="block text-emerald-400">{registerMode?'Already have an account? Sign in':'Create an account'}</button>
+              </form>}
           </div>
         )}
         {activeTab === 'admin' && (

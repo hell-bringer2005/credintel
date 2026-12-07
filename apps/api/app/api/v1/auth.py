@@ -3,16 +3,18 @@ Authentication API
 JWT-based auth with register, login, and token refresh.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Optional, List
 from datetime import datetime, timedelta, timezone
 from jose import JWTError, jwt
 import bcrypt
 from app.core.config import settings
 from app.db.session import get_db
-from app.models.user import User
+from app.models.user import User, UserCard
+from app.models.card import Card, CardVersion
+from app.core.policy_session import AUTH_COOKIE, account_user_id
 
 router = APIRouter()
 
@@ -61,15 +63,17 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
 
 
 @router.post("/register", summary="Register new user")
-def register(req: UserRegister, db: Session = Depends(get_db)):
+def register(req: UserRegister, response: Response, db: Session = Depends(get_db)):
+    if "@" not in req.email or req.email.strip().lower().endswith("@guest.invalid"):
+        raise HTTPException(status_code=422, detail="Use a valid email address.")
     # Check if user exists
-    existing = db.query(User).filter(User.email == req.email).first()
+    existing = db.query(User).filter(User.email == req.email.strip().lower()).first()
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
     
     # Create user
     user = User(
-        email=req.email,
+        email=req.email.strip().lower(),
         password_hash=hash_password(req.password),
         full_name=req.full_name,
         monthly_income_inr=req.monthly_income_inr,
@@ -80,14 +84,56 @@ def register(req: UserRegister, db: Session = Depends(get_db)):
     
     # Generate token
     token = create_access_token({"sub": user.email, "user_id": user.id})
+    response.set_cookie(AUTH_COOKIE, token, httponly=True, secure=settings.ENVIRONMENT == "production", samesite="strict", max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60)
     return {"access_token": token, "token_type": "bearer", "user_id": user.id}
 
 
 @router.post("/login", summary="Login and get JWT token")
-def login(req: UserLogin, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == req.email).first()
+def login(req: UserLogin, response: Response, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.email == req.email.strip().lower()).first()
     if not user or not verify_password(req.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
     token = create_access_token({"sub": user.email, "user_id": user.id})
+    response.set_cookie(AUTH_COOKIE, token, httponly=True, secure=settings.ENVIRONMENT == "production", samesite="strict", max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60)
     return {"access_token": token, "token_type": "bearer", "user_id": user.id}
+
+
+@router.post("/logout")
+def logout(response: Response):
+    response.delete_cookie(AUTH_COOKIE)
+    return {"status": "signed_out"}
+
+
+@router.get("/me")
+def me(user_id: str = Depends(account_user_id), db: Session = Depends(get_db)):
+    user = db.get(User, user_id)
+    if not user or user.email.endswith("@guest.invalid"):
+        raise HTTPException(status_code=401, detail="Account not found.")
+    return {"id": user.id, "email": user.email, "full_name": user.full_name}
+
+
+class WalletRequest(BaseModel):
+    card_slugs: List[str] = Field(max_length=50)
+
+
+@router.get("/wallet")
+def wallet(user_id: str = Depends(account_user_id), db: Session = Depends(get_db)):
+    me(user_id, db)
+    rows = db.query(UserCard).filter_by(user_id=user_id).all()
+    return {"card_slugs": sorted({r.card_version.card.slug for r in rows if r.card_version and r.card_version.card})}
+
+
+@router.put("/wallet")
+def save_wallet(req: WalletRequest, user_id: str = Depends(account_user_id), db: Session = Depends(get_db)):
+    me(user_id, db)
+    slugs = set(req.card_slugs)
+    cards = db.query(Card).filter(Card.slug.in_(slugs)).all() if slugs else []
+    versions = [next((v for v in c.versions if v.is_current), None) for c in cards]
+    if len(cards) != len(slugs) or any(v is None for v in versions):
+        raise HTTPException(status_code=422, detail="One or more cards are unavailable.")
+    db.query(UserCard).filter_by(user_id=user_id).delete(synchronize_session=False)
+    for v in versions:
+        db.add(UserCard(user_id=user_id, card_version_id=v.id))
+    db.commit()
+    return {"card_slugs": sorted(slugs)}
