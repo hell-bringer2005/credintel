@@ -59,6 +59,11 @@ jobs:
       - run: pip install -r requirements.txt
       - run: npm ci && npm run build
         working-directory: apps/web
+      - name: Install browser test runner
+        working-directory: apps/web
+        run: |
+          npm install --no-save --package-lock=false playwright@1.57.0
+          npx playwright install --with-deps chromium
       - name: Start application and check integrated HTTP endpoints
         run: |
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/credintel-server.log 2>&1 &
@@ -69,3 +74,4 @@ jobs:
             sleep 1
           done
           python scripts/smoke_test.py
+          node apps/web/scripts/browser-smoke.mjs

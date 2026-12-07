@@ -6,11 +6,11 @@ Full-stack AI-powered platform for analyzing Indian credit card policies, discov
 
 - **Card Explorer** — Browse 283 Indian credit cards across 21 banks
 - **AI Policy Analyzer** — Upload PDF or paste text to extract hidden charges using Gemini AI
-- **Live Offers** — Real-time offers scraped from the web via Tavily API
+- **Live Offers** — Unverified web-search results via Tavily; expired local offers are excluded
 - **Card Comparison** — Side-by-side comparison matrix
-- **Reward Calculator** — Calculate exact rewards based on your spending
+- **Reward Calculator** — Estimate base rewards using monthly spending; issuer transaction conditions are not fully modeled
 - **Portfolio Optimizer** — Optimize your card portfolio for maximum value
-- **My Wallet** — Track your cards and get personalized recommendations
+- **My Wallet** — Guest or account-backed card selections and rule-based recommendations
 - **Lounge Finder** — Search airport lounge access by city
 - **Points Transfers** — Compare transfer partner values
 - **Data Quality Audit** — Automated data quality scoring
@@ -21,7 +21,7 @@ Full-stack AI-powered platform for analyzing Indian credit card policies, discov
 - **Frontend:** React + TypeScript + Vite + Tailwind CSS
 - **AI:** Google Gemini 2.5 Flash (policy analysis, pros/cons)
 - **Search:** Tavily API (live offers, card info)
-- **PDF Processing:** PyMuPDF (up to 100+ pages)
+- **PDF Processing:** PyMuPDF (up to 100 pages / 10 MB; text PDFs)
 
 ## Getting Started
 
@@ -37,7 +37,7 @@ Full-stack AI-powered platform for analyzing Indian credit card policies, discov
 cd apps/api
 python -m venv .venv
 .venv/Scripts/activate  # Windows
-pip install -r requirements.txt
+pip install -r ../../requirements.txt
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
@@ -63,6 +63,9 @@ TAVILY_API_KEY=your_tavily_key
 
 # Nutrient PDF (optional, from https://www.nutrient.io)
 NUTRIENT_API_KEY=
+
+# Generate and store a stable secret of at least 32 characters for production.
+JWT_SECRET_KEY=
 ```
 
 ## API Endpoints
@@ -106,3 +109,12 @@ MIT License
 CredIntel can now be deployed as a **single Render Docker web service**: the React/Vite frontend is built into the same container and served by FastAPI, so no separate frontend host is required. Set `GEMINI_API_KEY` and optionally `TAVILY_API_KEY` in Render's environment variables. The app uses `/api/v1` on the same origin.
 
 Free hosting caveats: Render free web services can spin down after 15 minutes of inactivity and have an ephemeral filesystem. Uploaded policy/RAG files are therefore demo/session data and should not be treated as permanent storage. See Render's current free-service documentation for limits.
+
+
+## Verification and limitations
+
+Run `PYTHONPATH=apps/api python -m pytest apps/api/tests -v` from the repository root, and `npm ci && npm run build` in `apps/web`. CI also starts a fresh application and checks HTTP routes and browser interactions.
+
+Policy Q&A currently uses TF-IDF retrieval, with optional Gemini generation and an offline evidence fallback. Guest documents use signed session cookies, account documents use login identity, and RAG index files are encrypted. Do not upload personal financial records: findings in the SQL database are not yet encrypted and production retention, rate limiting and access review are still required. Keep JWT_SECRET_KEY stable across restarts; rotation invalidates sessions and makes older RAG indexes unreadable. Never commit the secret.
+
+The imported CardAdvisor catalogue is third-party data, not independently verified bank terms. Unknown forex/APR fields are not assumed to be default rates. Recommendations, reward and portfolio calculations are illustrative base-rate estimates; accelerated categories, exact MCC/transaction rounding, taxes, fee waivers and issuer-specific eligibility require verified terms. ML ranking is a weighted heuristic, not a trained logistic or XGBoost model. RBI monthly data source and schema are documented in data/reference/RBI_DATASET.md; original RBI rows have not been imported.

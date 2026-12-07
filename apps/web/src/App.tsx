@@ -225,12 +225,13 @@ export default function App() {
   };
 
   const runCalculator = async () => {
+    setFeatureError("");
     try {
       const res = await fetch(`${API_BASE}/rewards/calculate`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ card_slug: selectedCalcCard, monthly_spending: calcSpending })
       });
-      if (res.ok) { setCalcResult(await res.json()); }
+      if (res.ok) { setCalcResult(await res.json()); } else { setFeatureError("Reward estimate unavailable."); }
     } catch (e) { console.error(e); }
   };
 
@@ -372,21 +373,23 @@ export default function App() {
   };
 
   const runComparison = async () => {
-    if (compareSlugs.length < 2) return;
+    if (compareSlugs.length < 2) { setFeatureError("Select at least two cards."); return; }
+    setFeatureError("");
     try {
       const qs = compareSlugs.map(s => `slugs=${s}`).join('&');
       const res = await fetch(`${API_BASE}/comparison?${qs}`);
-      if (res.ok) { setCompareResult(await res.json()); }
+      if (res.ok) { setCompareResult(await res.json()); } else { setFeatureError("Select at least two valid cards."); }
     } catch (e) { console.error(e); }
   };
 
   const runPortfolio = async () => {
+    setFeatureError("");
     try {
       const res = await fetch(`${API_BASE}/portfolio/optimize`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ existing_card_slugs: portfolioSlugs, monthly_spending: calcSpending })
       });
-      if (res.ok) { setPortfolioResult(await res.json()); }
+      if (res.ok) { const result = await res.json(); if(result.error) {setFeatureError(result.error);setPortfolioResult(null);} else setPortfolioResult(result); } else { setFeatureError("Portfolio estimate unavailable."); }
     } catch (e) { console.error(e); }
   };
 
@@ -579,7 +582,7 @@ export default function App() {
                   <div className="flex gap-4 mt-4">
                     <button onClick={handleAnalyzePolicy} disabled={isAnalyzing || !uploadedPolicyText.trim()} className="px-6 py-3 rounded-xl bg-gradient-to-r from-purple-500 to-purple-600 text-white font-extrabold flex items-center space-x-2 disabled:opacity-50">
                       {isAnalyzing ? <Loader className="w-4 h-4 animate-spin" /> : <Brain className="w-4 h-4" />}
-                      <span>{isAnalyzing ? 'Analyzing with AI...' : 'Analyze with Gemini AI'}</span>
+                      <span>{isAnalyzing ? 'Analyzing policy...' : 'Analyze policy'}</span>
                     </button>
                   </div>
                 </>
