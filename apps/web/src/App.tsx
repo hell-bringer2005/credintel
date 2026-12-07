@@ -39,7 +39,8 @@ export default function App() {
   const [geminiAvailable, setGeminiAvailable] = useState(false);
   
   // Wallet state
-  const [walletCards, setWalletCards] = useState<string[]>([]);
+  const [walletCards, setWalletCards] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem('credintel-wallet') || '[]'); return Array.isArray(v) ? v.filter((s: unknown) => typeof s === 'string') : []; } catch { return []; } });
+  useEffect(() => { try { localStorage.setItem('credintel-wallet', JSON.stringify(walletCards)); } catch { /* storage unavailable */ } }, [walletCards]);
   const [walletSearch, setWalletSearch] = useState('');
   const [showCardPicker, setShowCardPicker] = useState(false);
   
@@ -150,6 +151,8 @@ export default function App() {
   const handleAnalyzePolicy = async () => {
     if (!uploadedPolicyText.trim()) return;
     setIsAnalyzing(true);
+    setPolicyDocumentId(null);
+    setPolicyAnswer(null);
     setGeminiAnalysis(null);
     setAnalyzerFindings([]);
     try {
@@ -170,6 +173,9 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         setGeminiAnalysis(data.gemini_analysis);
+        setPolicyDocumentId(data.document_id || null);
+        setPolicyAnswer(null);
+        setAnalyzerFindings(data.findings || []);
         if (data.pros_cons) {
           const findings: { severity: string; title: string; explanation: string; category: string }[] = [];
           if (data.pros_cons.pros) {
