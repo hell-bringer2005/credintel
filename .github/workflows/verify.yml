@@ -1,0 +1,41 @@
+name: CredIntel verification
+on:
+  push:
+    branches: [credintel-stabilization-rag]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      TESTING: "true"
+      PYTHONPATH: apps/api
+      DATABASE_URL: "sqlite:///./ci-test.db"
+      RAG_DATA_DIR: /tmp/credintel-ci-rag
+      GEMINI_API_KEY: ""
+      TAVILY_API_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - run: python -m compileall -q apps/api
+      - run: python -m pytest apps/api/tests -v
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run build
