@@ -109,7 +109,7 @@ def get_card_by_slug(slug: str, db: Session = Depends(get_db)):
             "annual_fee": current_version.annual_fee,
             "renewal_fee": current_version.renewal_fee,
             "fee_waiver_threshold": current_version.fee_waiver_spend_threshold,
-            "forex_markup_percent": current_version.forex_markup_percent
+            "forex_markup_percent": current_version.forex_markup_percent if current_version.forex_markup_percent >= 0 else None
         },
         "reward_program": {
             "program_name": rp.program_name if rp else None,

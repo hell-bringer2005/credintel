@@ -12,7 +12,7 @@ interface CardItem {
   id: string; name: string; slug: string; bank_name: string; bank_code: string;
   tier: string; current_version: {
     version_name: string; joining_fee: number; annual_fee: number;
-    forex_markup_percent: number; fee_waiver_threshold: number | null;
+    forex_markup_percent: number | null; fee_waiver_threshold: number | null;
     reward_program_name: string;
   };
 }
@@ -28,8 +28,19 @@ interface AIInsights {
 const API_BASE = import.meta.env.VITE_API_URL || '/api/v1';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'explorer' | 'wallet' | 'compare' | 'calculator' | 'analyzer' | 'offers' | 'transfers' | 'admin' | 'card-detail' | 'portfolio'>('explorer');
+  const [activeTab, setActiveTab] = useState<'explorer' | 'wallet' | 'compare' | 'calculator' | 'analyzer' | 'offers' | 'transfers' | 'admin' | 'card-detail' | 'portfolio' | 'lounges' | 'recommendations'>('explorer');
   const [cards, setCards] = useState<CardItem[]>([]);
+  const [visibleCards, setVisibleCards] = useState(24);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [income, setIncome] = useState(100000);
+  const [feeBudget, setFeeBudget] = useState(5000);
+  const [recommendations, setRecommendations] = useState<any[] | null>(null);
+  const [transferPoints, setTransferPoints] = useState(10000);
+  const [conversion, setConversion] = useState<any[] | null>(null);
+  const [loungeCity, setLoungeCity] = useState('');
+  const [loungeCard, setLoungeCard] = useState('');
+  const [loungeResults, setLoungeResults] = useState<any[] | null>(null);
+  const [featureError, setFeatureError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedBank, setSelectedBank] = useState<string>('ALL');
   const [selectedTier, setSelectedTier] = useState<string>('ALL');
@@ -93,8 +104,34 @@ export default function App() {
   useEffect(() => { fetchCards(); checkGeminiStatus(); }, []);
   useEffect(() => { if (activeTab === 'transfers') fetchTransfers(); }, [activeTab]);
   useEffect(() => { if (activeTab === 'admin') fetchDataQuality(); }, [activeTab]);
-  useEffect(() => { if (activeTab === 'explorer') fetchLounges(); }, [activeTab]);
+  useEffect(() => { if (activeTab === 'lounges') fetchLounges(); }, [activeTab]);
 
+  useEffect(() => { setVisibleCards(24); }, [searchQuery, selectedBank, selectedTier]);
+  useEffect(() => { setFeatureError(''); setPickerSearch(''); }, [activeTab]);
+  const runRecommendations = async () => {
+    setFeatureError(''); setRecommendations(null);
+    try {
+      const res = await fetch(`${API_BASE}/recommendations`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({monthly_spending:calcSpending, monthly_income_inr:income, annual_fee_tolerance_inr:feeBudget, existing_card_slugs:walletCards})});
+      if (!res.ok) throw new Error('Recommendations unavailable');
+      setRecommendations((await res.json()).recommendations || []);
+    } catch { setFeatureError('Could not calculate recommendations.'); }
+  };
+  const convertTransfers = async () => {
+    setFeatureError('');
+    try {
+      const res = await fetch(`${API_BASE}/transfers/convert?points=${transferPoints}`);
+      if (!res.ok) throw new Error();
+      setConversion((await res.json()).top_value_redemption_options || []);
+    } catch { setFeatureError('Could not convert points.'); }
+  };
+  const searchCityLounges = async () => {
+    setFeatureError(''); setLoungeResults(null);
+    try {
+      const res = await fetch(`${API_BASE}/tavily/lounges?city=${encodeURIComponent(loungeCity)}&card_name=${encodeURIComponent(loungeCard)}`);
+      if (!res.ok) throw new Error();
+      setLoungeResults((await res.json()).lounges || []);
+    } catch { setFeatureError('City search requires a configured Tavily service. Card rules are available below.'); }
+  };
   const fetchCards = async () => {
     try {
       const res = await fetch(`${API_BASE}/cards`);
@@ -164,7 +201,7 @@ export default function App() {
         return;
       }
       
-      const res = await fetch(`${API_BASE}/policies/analyze-text`, {
+      const res = await fetch(`${API_BASE}/policies/analyze-text`, { credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: uploadedPolicyText, card_name: 'Uploaded Card' })
@@ -206,6 +243,7 @@ export default function App() {
     const file = e.target.files?.[0];
     if (!file) return;
     
+    setPolicyDocumentId(null); setPolicyAnswer(null);
     setUploadedFile(file);
     setUploadedFileName(file.name);
     setIsAnalyzing(true);
@@ -235,7 +273,7 @@ export default function App() {
         setIsUploading(false);
         
         if (geminiAvailable && data.document_id) {
-          const geminiRes = await fetch(`${API_BASE}/policies/analyze-with-gemini`, {
+          const geminiRes = await fetch(`${API_BASE}/policies/analyze-with-gemini`, { credentials: 'include',
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ document_id: data.document_id, card_name: file.name.replace('.pdf', '') })
@@ -261,6 +299,7 @@ export default function App() {
     });
     
     xhr.open('POST', `${API_BASE}/policies/upload`);
+    xhr.withCredentials = true;
     xhr.send(formData);
   };
 
@@ -269,7 +308,7 @@ export default function App() {
     setAskingPolicy(true);
     setPolicyAnswer(null);
     try {
-      const res = await fetch(`${API_BASE}/policies/ask`, {
+      const res = await fetch(`${API_BASE}/policies/ask`, { credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ document_id: policyDocumentId, question: policyQuestion })
@@ -364,16 +403,19 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#0A0E17] text-slate-100 flex flex-col">
       <header className="sticky top-0 z-50 glass-panel border-b border-slate-800/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-col items-start gap-2">
           <div className="flex items-center space-x-3 cursor-pointer" onClick={() => setActiveTab('explorer')}>
             <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-500 to-cyan-500 flex items-center justify-center"><CreditCard className="w-6 h-6 text-slate-950 font-bold" /></div>
             <div><span className="text-xl font-extrabold tracking-tight text-white">Cred<span className="gradient-text">Intel</span></span><span className="block text-[10px] text-emerald-400 font-semibold tracking-wider uppercase">Indian Financial Intelligence</span></div>
           </div>
-          <nav className="hidden md:flex items-center space-x-1">
+          <nav className="flex items-center gap-1 overflow-x-auto w-full">
             {[
               { id: 'explorer', label: 'Explorer', icon: Compass },
               { id: 'wallet', label: 'My Wallet', icon: Wallet },
               { id: 'compare', label: 'Compare', icon: Repeat },
+              { id: 'portfolio', label: 'Portfolio', icon: PieChart },
+              { id: 'recommendations', label: 'Recommendations', icon: Star },
+              { id: 'lounges', label: 'Lounges', icon: Plane },
               { id: 'calculator', label: 'Calculator', icon: Calculator },
               { id: 'analyzer', label: 'AI Analyzer', icon: Brain },
               { id: 'offers', label: 'Offers', icon: Tag },
@@ -381,7 +423,7 @@ export default function App() {
               { id: 'admin', label: 'Quality', icon: ShieldCheck },
             ].map(tab => {
               const Icon = tab.icon;
-              return (<button key={tab.id} onClick={() => setActiveTab(tab.id as any)} className={`flex items-center space-x-2 px-3 py-2 rounded-lg text-sm font-medium transition-all ${activeTab === tab.id ? 'bg-slate-800 text-emerald-400 border border-slate-700 shadow-inner' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'}`}><Icon className="w-4 h-4" /><span>{tab.label}</span></button>);
+              return (<button key={tab.id} onClick={() => setActiveTab(tab.id as any)} className={`shrink-0 flex items-center space-x-2 px-3 py-2 rounded-lg text-sm font-medium transition-all ${activeTab === tab.id ? 'bg-slate-800 text-emerald-400 border border-slate-700 shadow-inner' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'}`}><Icon className="w-4 h-4" /><span>{tab.label}</span></button>);
             })}
           </nav>
           {geminiAvailable && (
@@ -393,6 +435,7 @@ export default function App() {
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {featureError && <p role="alert" className="text-amber-300 mb-4">{featureError}</p>}
 
         {activeTab === 'wallet' && (
           <div className="space-y-6">
@@ -440,12 +483,12 @@ export default function App() {
                     {c.current_version && (
                       <div className="space-y-1 text-xs text-slate-400">
                         <div className="flex justify-between"><span>Annual Fee:</span><span className="text-white">₹{c.current_version.annual_fee.toLocaleString('en-IN')}</span></div>
-                        <div className="flex justify-between"><span>Forex:</span><span className="text-emerald-400">{c.current_version.forex_markup_percent}%</span></div>
+                        <div className="flex justify-between"><span>Forex:</span><span className="text-emerald-400">{c.current_version.forex_markup_percent == null ? "Unknown" : `${c.current_version.forex_markup_percent}%`}</span></div>
                       </div>
                     )}
                     <div className="mt-3 pt-3 border-t border-slate-800 flex gap-2">
                       <button onClick={() => handleCardClick(c.slug)} className="text-xs text-purple-400 hover:text-purple-300">AI Analysis</button>
-                      <button onClick={() => { setSelectedOfferCard(c.name); setActiveTab('offers'); }} className="text-xs text-amber-400 hover:text-amber-300">View Offers</button>
+                      <button onClick={() => { setSelectedOfferCard(c.name); fetchLiveOffers(c.name); setActiveTab('offers'); }} className="text-xs text-amber-400 hover:text-amber-300">View Offers</button>
                     </div>
                   </div>
                 ))}
@@ -454,11 +497,12 @@ export default function App() {
             {walletCardObjects.length > 0 && (
               <div className="glass-panel p-6 rounded-3xl">
                 <h3 className="text-lg font-bold text-white mb-4">Wallet Summary</h3>
+                <button className="text-emerald-400 mb-4" onClick={() => { setPortfolioSlugs(walletCards); setActiveTab("portfolio"); }}>Optimize my wallet</button> <button className="text-cyan-400 mb-4" onClick={() => setActiveTab("recommendations")}>Find additional cards</button>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                   <div className="p-4 rounded-xl bg-slate-900 border border-slate-800"><span className="text-xs text-slate-400 block">Total Annual Fees</span><span className="text-xl font-bold text-white">₹{walletCardObjects.reduce((sum, c) => sum + (c.current_version?.annual_fee || 0), 0).toLocaleString('en-IN')}</span></div>
-                  <div className="p-4 rounded-xl bg-slate-900 border border-slate-800"><span className="text-xs text-slate-400 block">Total Forex Markup</span><span className="text-xl font-bold text-emerald-400">{(walletCardObjects.reduce((sum, c) => sum + (c.current_version?.forex_markup_percent || 0), 0) / walletCardObjects.length).toFixed(2)}% avg</span></div>
+                  <div className="p-4 rounded-xl bg-slate-900 border border-slate-800"><span className="text-xs text-slate-400 block">Known forex average</span><span className="text-xl font-bold text-emerald-400">{(() => { const values = walletCardObjects.map(c => c.current_version?.forex_markup_percent).filter((v): v is number => typeof v === "number" && v >= 0); return values.length ? (values.reduce((a,b)=>a+b,0)/values.length).toFixed(2)+"%" : "Unknown"; })()}</span></div>
                   <div className="p-4 rounded-xl bg-slate-900 border border-slate-800"><span className="text-xs text-slate-400 block">Cards in Wallet</span><span className="text-xl font-bold text-cyan-400">{walletCardObjects.length}</span></div>
-                  <div className="p-4 rounded-xl bg-slate-900 border border-slate-800"><span className="text-xs text-slate-400 block">Best For</span><span className="text-sm font-bold text-amber-400">Travel & Dining</span></div>
+                  <div className="p-4 rounded-xl bg-slate-900 border border-slate-800"><span className="text-xs text-slate-400 block">Spending fit</span><span className="text-sm font-bold text-amber-400">Not assessed</span></div>
                 </div>
               </div>
             )}
@@ -607,10 +651,10 @@ export default function App() {
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {liveOffers.map((offer, idx) => (
                   <div key={idx} className="glass-panel p-5 rounded-2xl border border-amber-500/20">
-                    <div className="flex items-center justify-between mb-2"><span className={`text-xs font-bold ${offer.live ? 'text-emerald-400' : 'text-amber-400'}`}>{offer.live ? 'Live Offer' : 'Fallback Offer'}</span><span className={`text-xs flex items-center ${offer.live ? 'text-emerald-400' : 'text-amber-400'}`}><Clock className="w-3 h-3 mr-1" />{offer.source || 'fallback'}</span></div>
+                    <div className="flex items-center justify-between mb-2"><span className={`text-xs font-bold ${offer.live ? 'text-emerald-400' : 'text-amber-400'}`}>{offer.source === 'tavily' ? 'Web search result' : 'Reference offer'}</span><span className={`text-xs flex items-center ${offer.live ? 'text-emerald-400' : 'text-amber-400'}`}><Clock className="w-3 h-3 mr-1" />{offer.source || 'fallback'}</span></div>
                     <h3 className="text-lg font-bold text-white">{offer.merchant}</h3>
-                    <p className="text-sm text-slate-300 my-2">{offer.offer?.slice(0, 180) || offer.conditions || offer.terms}</p>{!offer.live && <p className="text-[10px] text-amber-400 mt-2">Fallback result — verify current issuer terms.</p>}
-                    {offer.url && <a href={offer.url} target="_blank" rel="noopener noreferrer" className="text-xs text-emerald-400 hover:text-emerald-300">View Details →</a>}
+                    <p className="text-sm text-slate-300 my-2">{offer.offer?.slice(0, 180) || offer.conditions || offer.terms}</p>{!offer.live && <p className="text-[10px] text-amber-400 mt-2">Unverified result — check issuer terms and expiry.</p>}
+                    {typeof offer.url === "string" && /^https?:\/\//i.test(offer.url) && <a href={offer.url} target="_blank" rel="noopener noreferrer" className="text-xs text-emerald-400 hover:text-emerald-300">View Details →</a>}
                   </div>
                 ))}
               </div>
@@ -630,12 +674,12 @@ export default function App() {
               <div className="flex flex-col sm:flex-row gap-4 items-center justify-between">
                 <div className="relative w-full sm:w-96"><Search className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400" /><input type="text" placeholder="Search cards..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500" /></div>
                 <div className="flex gap-2">
-                  <select value={selectedBank} onChange={e => setSelectedBank(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-sm"><option value="ALL">All Banks</option><option value="HDFC">HDFC</option><option value="ICICI">ICICI</option><option value="AXIS">Axis</option><option value="SBI">SBI</option><option value="AMEX">Amex</option></select>
+                  <select value={selectedBank} onChange={e => setSelectedBank(e.target.value)} className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-sm"><option value="ALL">All Banks</option>{[...new Map(cards.map(c=>[c.bank_code,c.bank_name])).entries()].sort((a,b)=>a[1].localeCompare(b[1])).map(([code,name])=><option key={code} value={code}>{name}</option>)}</select>
                   <select value={selectedTier} onChange={e => setSelectedTier(e.target.value)} className="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-sm"><option value="ALL">All Tiers</option><option value="ULTRA_PREMIUM">Ultra Premium</option><option value="PREMIUM">Premium</option><option value="MID_TIER">Mid Tier</option><option value="ENTRY">Entry</option></select>
                 </div>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {filteredCards.slice(0, 24).map(c => (
+                {filteredCards.slice(0, visibleCards).map(c => (
                   <div key={c.id} onClick={() => handleCardClick(c.slug)} className="glass-panel glass-panel-hover p-6 rounded-2xl cursor-pointer">
                     <div className="flex items-center justify-between mb-4"><span className="text-xs font-bold px-2.5 py-1 rounded-md bg-slate-800 text-slate-300 border border-slate-700">{c.bank_name}</span><span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">{c.tier.replace('_', ' ')}</span></div>
                     <h3 className="text-lg font-extrabold text-white mb-2">{c.name}</h3>
@@ -643,6 +687,8 @@ export default function App() {
                   </div>
                 ))}
               </div>
+              <p className="text-sm text-slate-400">Showing {Math.min(visibleCards, filteredCards.length)} of {filteredCards.length} cards</p>
+              {visibleCards < filteredCards.length && <button className="text-emerald-400" onClick={() => setVisibleCards(v=>v+24)}>Load more cards</button>}
             </div>
           </>
         )}
@@ -656,7 +702,7 @@ export default function App() {
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
                 <div className="p-4 rounded-xl bg-slate-900 border border-slate-800"><span className="text-xs text-slate-400 block">Annual Fee</span><span className="text-xl font-bold text-white">₹{selectedCardDetail.fees.annual_fee?.toLocaleString('en-IN')}</span></div>
-                <div className="p-4 rounded-xl bg-slate-900 border border-slate-800"><span className="text-xs text-slate-400 block">Forex</span><span className="text-xl font-bold text-emerald-400">{selectedCardDetail.fees.forex_markup_percent}%</span></div>
+                <div className="p-4 rounded-xl bg-slate-900 border border-slate-800"><span className="text-xs text-slate-400 block">Forex</span><span className="text-xl font-bold text-emerald-400">{selectedCardDetail.fees.forex_markup_percent == null || selectedCardDetail.fees.forex_markup_percent < 0 ? "Unknown" : `${selectedCardDetail.fees.forex_markup_percent}%`}</span></div>
                 <div className="p-4 rounded-xl bg-slate-900 border border-slate-800"><span className="text-xs text-slate-400 block">Joining Fee</span><span className="text-xl font-bold text-white">₹{selectedCardDetail.fees.joining_fee?.toLocaleString('en-IN')}</span></div>
                 <div className="p-4 rounded-xl bg-slate-900 border border-slate-800"><span className="text-xs text-slate-400 block">Fee Waiver</span><span className="text-xl font-bold text-cyan-400">₹{selectedCardDetail.fees.fee_waiver_threshold ? `${(selectedCardDetail.fees.fee_waiver_threshold / 100000).toFixed(1)}L` : 'N/A'}</span></div>
               </div>
@@ -710,7 +756,8 @@ export default function App() {
             <div className="glass-panel p-8 rounded-3xl lg:col-span-2">
               {calcResult ? (
                 <div className="space-y-6">
-                  <h3 className="text-xl font-extrabold text-white">Results</h3>
+                  <h3 className="text-xl font-extrabold text-white">Estimated results</h3>
+                  <p className="text-xs text-amber-300">{calcResult.estimate_notice}</p>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                     <div className="p-4 rounded-xl bg-slate-900 border border-slate-800"><span className="text-xs text-slate-400 block">Annual Spend</span><span className="text-lg font-black text-white">₹{calcResult.annual_spending_total_inr?.toLocaleString('en-IN')}</span></div>
                     <div className="p-4 rounded-xl bg-slate-900 border border-slate-800"><span className="text-xs text-slate-400 block">Annual Reward</span><span className="text-lg font-black text-emerald-400">₹{calcResult.annual_reward_monetary_value_inr?.toLocaleString('en-IN')}</span></div>
@@ -726,10 +773,11 @@ export default function App() {
         {activeTab === 'compare' && (
           <div className="glass-panel p-8 rounded-3xl space-y-6">
             <h2 className="text-2xl font-black text-white">Card Comparison</h2>
-            <div className="flex gap-2 flex-wrap">{cards.slice(0, 10).map(c => (<button key={c.slug} onClick={() => setCompareSlugs(prev => prev.includes(c.slug) ? prev.filter(s => s !== c.slug) : [...prev, c.slug].slice(-3))} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${compareSlugs.includes(c.slug) ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'}`}>{c.name}</button>))}</div>
+            <input aria-label="Search comparison cards" placeholder="Search cards" value={pickerSearch} onChange={e=>setPickerSearch(e.target.value)} className="p-3 rounded-xl bg-slate-900 w-full"/>
+            <div className="flex gap-2 flex-wrap max-h-64 overflow-y-auto">{cards.filter(c => compareSlugs.includes(c.slug) || c.name.toLowerCase().includes(pickerSearch.toLowerCase())).map(c => (<button key={c.slug} onClick={() => setCompareSlugs(prev => prev.includes(c.slug) ? prev.filter(s => s !== c.slug) : [...prev, c.slug].slice(-3))} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${compareSlugs.includes(c.slug) ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'}`}>{c.name}</button>))}</div>
             <button onClick={runComparison} className="px-6 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold">Compare Selected</button>
             {compareResult && (
-              <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-slate-800 text-slate-400"><th className="py-4 px-4">Feature</th>{compareResult.comparison.map((c: any) => <th key={c.slug} className="py-4 px-4 text-emerald-400">{c.name}</th>)}</tr></thead><tbody><tr className="border-b border-slate-800/60"><td className="py-3.5 px-4 text-slate-400">Annual Fee</td>{compareResult.comparison.map((c: any) => <td key={c.slug} className="py-3.5 px-4 font-bold text-white">₹{c.annual_fee.toLocaleString('en-IN')}</td>)}</tr><tr className="border-b border-slate-800/60"><td className="py-3.5 px-4 text-slate-400">Forex Markup</td>{compareResult.comparison.map((c: any) => <td key={c.slug} className="py-3.5 px-4 font-bold text-emerald-400">{c.forex_markup_percent}%</td>)}</tr></tbody></table></div>
+              <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-slate-800 text-slate-400"><th className="py-4 px-4">Feature</th>{compareResult.comparison.map((c: any) => <th key={c.slug} className="py-4 px-4 text-emerald-400">{c.name}</th>)}</tr></thead><tbody><tr className="border-b border-slate-800/60"><td className="py-3.5 px-4 text-slate-400">Annual Fee</td>{compareResult.comparison.map((c: any) => <td key={c.slug} className="py-3.5 px-4 font-bold text-white">₹{c.annual_fee.toLocaleString('en-IN')}</td>)}</tr><tr className="border-b border-slate-800/60"><td className="py-3.5 px-4 text-slate-400">Forex Markup</td>{compareResult.comparison.map((c: any) => <td key={c.slug} className="py-3.5 px-4 font-bold text-emerald-400">{c.forex_markup_percent == null || c.forex_markup_percent < 0 ? "Unknown" : `${c.forex_markup_percent}%`}</td>)}</tr></tbody></table></div>
             )}
           </div>
         )}
@@ -737,8 +785,11 @@ export default function App() {
         {activeTab === 'portfolio' && (
           <div className="glass-panel p-8 rounded-3xl space-y-6">
             <h2 className="text-2xl font-black text-white">Portfolio Optimizer</h2>
-            <div className="flex gap-2 flex-wrap">{cards.slice(0, 8).map(c => (<button key={c.slug} onClick={() => setPortfolioSlugs(prev => prev.includes(c.slug) ? prev.filter(s => s !== c.slug) : [...prev, c.slug])} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${portfolioSlugs.includes(c.slug) ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'}`}>{c.name}</button>))}</div>
+            <input aria-label="Search portfolio cards" placeholder="Search cards" value={pickerSearch} onChange={e=>setPickerSearch(e.target.value)} className="p-3 rounded-xl bg-slate-900 w-full"/>
+            <p className="text-sm text-slate-400">Uses the monthly spend profile from Calculator.</p>
+            <div className="flex gap-2 flex-wrap max-h-64 overflow-y-auto">{cards.filter(c => portfolioSlugs.includes(c.slug) || c.name.toLowerCase().includes(pickerSearch.toLowerCase())).map(c => (<button key={c.slug} onClick={() => setPortfolioSlugs(prev => prev.includes(c.slug) ? prev.filter(s => s !== c.slug) : [...prev, c.slug])} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${portfolioSlugs.includes(c.slug) ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'}`}>{c.name}</button>))}</div>
             <button onClick={runPortfolio} className="px-6 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold">Optimize</button>
+            {portfolioResult && <div className="space-y-2"><p className="text-xs text-amber-300">{portfolioResult.estimate_notice}</p>{Object.entries(portfolioResult.best_card_per_category || {}).map(([category,r]:[string,any])=><p key={category} className="text-sm">{category}: {r.best_card_to_use} — ₹{r.monthly_reward_value_inr}/month</p>)}</div>}
             {portfolioResult && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="p-4 rounded-xl bg-slate-900 border border-slate-800"><span className="text-xs text-slate-400">Annual Rewards</span><span className="text-lg font-black text-emerald-400">₹{portfolioResult.optimized_annual_rewards_inr?.toLocaleString('en-IN')}</span></div>
@@ -751,10 +802,34 @@ export default function App() {
         {activeTab === 'transfers' && (
           <div className="glass-panel p-8 rounded-3xl space-y-6">
             <h2 className="text-2xl font-black text-white">Points Transfers</h2>
+            <label className="text-sm">Points to convert <input type="number" min="0" value={transferPoints} onChange={e=>setTransferPoints(Number(e.target.value))} className="bg-slate-900 p-2 rounded"/></label> <button onClick={convertTransfers} className="text-emerald-400">Convert</button>
+            {conversion && <div className="space-y-2">{conversion.length===0 && <p>No eligible transfers.</p>}{conversion.map((r,i)=><p key={i}>{r.card_name} → {r.transfer_partner}: {r.converted_partner_points} points (estimated ₹{r.estimated_value_inr})</p>)}</div>}
             <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-slate-800 text-slate-400"><th className="py-4 px-4">Card</th><th className="py-4 px-4">Partner</th><th className="py-4 px-4">Ratio</th><th className="py-4 px-4">Value/Point</th></tr></thead><tbody className="divide-y divide-slate-800">{transfers.map((t, i) => (<tr key={i}><td className="py-3.5 px-4 font-bold text-white">{t.card_name}</td><td className="py-3.5 px-4 text-emerald-400">{t.transfer_partner}</td><td className="py-3.5 px-4 font-mono">{t.transfer_ratio}</td><td className="py-3.5 px-4 font-bold text-emerald-400">₹{t.effective_inr_per_card_point}</td></tr>))}</tbody></table></div>
           </div>
         )}
 
+        {activeTab === 'recommendations' && (
+          <div className="glass-panel p-6 rounded-3xl space-y-4">
+            <h2 className="text-2xl font-bold">Card recommendations</h2>
+            <p className="text-slate-400 text-sm">Uses your Calculator spending profile and excludes cards already in your wallet. Not an approval prediction.</p>
+            <label className="block">Monthly income (INR) <input type="number" min="0" value={income} onChange={e=>setIncome(Number(e.target.value))} className="bg-slate-900 p-2 rounded"/></label>
+            <label className="block">Annual fee budget (INR) <input type="number" min="0" value={feeBudget} onChange={e=>setFeeBudget(Number(e.target.value))} className="bg-slate-900 p-2 rounded"/></label>
+            <button onClick={runRecommendations} className="px-4 py-2 bg-emerald-500 text-slate-950 rounded">Find cards</button>
+            {recommendations?.length===0 && <p>No matches for this profile.</p>}
+            {recommendations?.map(r=><div key={r.card_slug} className="border border-slate-700 rounded-xl p-4"><button className="text-emerald-400 font-bold" onClick={()=>handleCardClick(r.card_slug)}>{r.card_name}</button><p>Estimated annual net value: ₹{r.expected_net_annual_value_inr}</p><p>{r.eligibility_status?.replace(/_/g,' ')}</p><p className="text-xs text-slate-400">{r.estimate_notice}</p></div>)}
+          </div>
+        )}
+        {activeTab === 'lounges' && (
+          <div className="glass-panel p-6 rounded-3xl space-y-4">
+            <h2 className="text-2xl font-bold">Lounge access</h2>
+            <input placeholder="City" value={loungeCity} onChange={e=>setLoungeCity(e.target.value)} className="bg-slate-900 p-2 rounded"/>
+            <select value={loungeCard} onChange={e=>setLoungeCard(e.target.value)} className="bg-slate-900 p-2 rounded"><option value="">Select card</option>{cards.map(c=><option key={c.slug} value={c.name}>{c.name}</option>)}</select>
+            <button disabled={!loungeCity.trim()||!loungeCard} onClick={searchCityLounges} className="text-emerald-400">Search city</button>
+            {loungeResults && <div><p className="text-xs text-amber-300">Unverified web results; check official eligibility.</p>{loungeResults.length===0 && <p>No results.</p>}{loungeResults.map((r,i)=><div key={i} className="p-3 border-b border-slate-700"><p>{r.name}</p><p className="text-sm text-slate-400">{r.details}</p></div>)}</div>}
+            <h3 className="font-bold">Catalogue lounge rules</h3>
+            {lounges.filter(r=>!loungeCard||r.card_name===loungeCard).map((r,i)=><p key={i} className="text-sm">{r.card_name}: {r.lounge_type} — {r.free_visits_per_quarter} visits/quarter; qualifying spend ₹{r.spend_condition_amount_inr}</p>)}
+          </div>
+        )}
         {activeTab === 'admin' && (
           <div className="glass-panel p-8 rounded-3xl space-y-6">
             <h2 className="text-2xl font-black text-white">Data Quality Dashboard</h2>

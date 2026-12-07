@@ -60,7 +60,7 @@ class DataQualityAuditor:
                     "severity": "IMPORTANT",
                     "entity": "CardVersion",
                     "id": v.id,
-                    "issue": f"Anomalous forex markup: {v.forex_markup_percent}%"
+                    "issue": "Unknown forex markup" if v.forex_markup_percent < 0 else f"Anomalous forex markup: {v.forex_markup_percent}%"
                 })
             else:
                 passed_checks += 1
@@ -101,14 +101,15 @@ class DataQualityAuditor:
                         })
                     else:
                         source = self.session.get(Source, r.source_id)
-                        if source and source.verification_status == "UNVERIFIED":
+                        if not source or source.verification_status != "HUMAN_VERIFIED":
                             issues.append({
                                 "severity": "INFO",
                                 "entity": "RewardRule",
                                 "id": r.id,
-                                "issue": f"Rule relies on UNVERIFIED source '{source.name}'"
+                                "issue": f"Rule relies on unverified source '{source.name if source else 'missing'}'"
                             })
-                        passed_checks += 1
+                        else:
+                            passed_checks += 1
 
         quality_score = round((passed_checks / total_checks) * 100, 2) if total_checks > 0 else 100.0
 
