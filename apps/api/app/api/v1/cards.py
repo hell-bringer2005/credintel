@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.db.session import get_db
 from app.models.card import Card, CardVersion
-from app.models.bank import Bank
+from app.models.bank import Bank, CardNetwork
 
 router = APIRouter()
 
@@ -20,6 +20,8 @@ def list_cards(
     if tier:
         query = query.filter(Card.tier == tier.upper())
     
+    if network:
+        query = query.join(CardNetwork).filter(CardNetwork.code == network.upper())
     cards = query.all()
     results = []
     for c in cards:
