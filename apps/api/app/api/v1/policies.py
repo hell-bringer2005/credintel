@@ -52,6 +52,9 @@ def _extract_pages_from_pdf(content: bytes) -> List[Dict[str, Any]]:
     try:
         import fitz
         doc = fitz.open(stream=content, filetype="pdf")
+        if len(doc) > 100 or doc.needs_pass:
+            doc.close()
+            raise HTTPException(status_code=422, detail="Use an unlocked PDF of at most 100 pages.")
         pages = []
         for page_num in range(len(doc)):
             page = doc[page_num]
@@ -153,7 +156,9 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
             detail=f"Unsupported file type '{ext}'. Accepted: .pdf, .docx, .txt"
         )
 
-    content = await file.read()
+    content = await file.read(10 * 1024 * 1024 + 1)
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Maximum upload size is 10 MB.")
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
@@ -164,7 +169,7 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
     doc_obj = UserUploadedDocument(
         user_id="default_user_sandbox",
         file_name=filename,
-        file_hash=str(hash(content)),
+        file_hash=hashlib.sha256(content).hexdigest(),
         storage_path=f"/sandbox/uploads/{filename}",
         mime_type=file.content_type or "application/octet-stream",
         status="COMPLETED"
@@ -191,14 +196,13 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
         )
         db.add(ff)
 
-    db.commit()
-
     # Build a page-aware retrieval index for grounded Q&A.
     try:
         rag_stats = policy_rag.index_document(str(doc_obj.id), pages, filename)
     except Exception as e:
         raise HTTPException(status_code=422, detail=f"Policy indexing failed: {e}")
 
+    db.commit()
     return {
         "document_id": doc_obj.id,
         "file_name": filename,
@@ -281,7 +285,7 @@ def generate_pros_cons(card_data: Dict[str, Any] = Body(...)):
 @router.post("/ask", summary="Ask a question about uploaded policy")
 def ask_question(
     document_id: str = Body(...),
-    question: str = Body(...),
+    question: str = Body(..., min_length=3, max_length=2000),
     db: Session = Depends(get_db)
 ):
     """Grounded Q&A"""
@@ -305,12 +309,12 @@ def ask_question(
         )
     context = "\n\n---\n\n".join(context_parts)
 
-    if gemini_service.available:
-        result = gemini_service.answer_question(question, context)
-    else:
+    result = gemini_service.answer_question(question, context) if gemini_service.available else {}
+    if not result.get("answer") or result.get("confidence") == 0:
         result = {
             "answer": "Gemini is not configured, so here are the most relevant passages from your uploaded policy.",
-            "confidence": round(max((x["relevance"] for x in retrieved), default=0.0), 2),
+            "confidence": None,
+            "answer_mode": "retrieval_only",
         }
     result["citations"] = [
         {
