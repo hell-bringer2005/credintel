@@ -368,35 +368,21 @@ def get_findings(document_id: str, db: Session = Depends(get_db)):
 async def analyze_text_directly(
     text: str = Body(..., min_length=10),
     card_name: str = Body(default="Unknown Card"),
+    db: Session = Depends(get_db),
 ):
     """
     Analyze pasted text directly. Handles:
     - Plain text (MITC, T&C paragraphs)
     - Raw PDF binary paste (extracts readable parts)
     """
-    if not gemini_service.available:
-        raise HTTPException(status_code=503, detail="Gemini API not configured.")
-    
-    # Clean the text (handle raw PDF paste)
-    cleaned_text = _extract_text_from_pasted_content(text)
-    
-    if not cleaned_text:
-        raise HTTPException(status_code=400, detail="Could not extract readable text. Please paste plain text.")
-    
-    # Check if it's the "raw PDF detected" message
-    if cleaned_text.startswith("[Raw PDF detected"):
-        raise HTTPException(
-            status_code=422,
-            detail="Raw PDF binary detected. Please use 'Upload PDF' button or paste readable text only."
-        )
-    
-    # Analyze with Gemini
-    analysis = gemini_service.analyze_policy_pdf(cleaned_text, card_name)
-    pros_cons = gemini_service.generate_pros_cons({"name": card_name, "raw_text": cleaned_text[:5000]})
-    
-    return {
-        "gemini_analysis": analysis,
-        "pros_cons": pros_cons,
-        "text_length": len(cleaned_text),
-        "was_cleaned": cleaned_text != text,
-    }
+    cleaned_text = text.strip()
+    if _is_raw_pdf_binary(cleaned_text):
+        raise HTTPException(status_code=422, detail="Upload the original PDF instead.")
+    if not cleaned_text or len(cleaned_text) > 200000:
+        raise HTTPException(status_code=422, detail="Paste readable text of at most 200,000 characters.")
+    from starlette.datastructures import UploadFile as StarletteUploadFile
+    upload = StarletteUploadFile(file=io.BytesIO(cleaned_text.encode("utf-8")), filename="pasted-policy.txt")
+    result = await upload_policy_document(file=upload, db=db)
+    result["text_length"] = len(cleaned_text)
+    result["gemini_analysis"] = gemini_service.analyze_policy_pdf(cleaned_text, card_name) if gemini_service.available else None
+    return result
