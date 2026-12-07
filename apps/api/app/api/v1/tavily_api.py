@@ -27,8 +27,8 @@ def search_live_offers(
         "offers": offers,
         "total": len(offers),
         "source": source,
-        "live": source == "tavily",
-        "notice": "Live web results" if source == "tavily" else "Fallback results; verify current issuer terms before relying on them."
+        "live": False,
+        "notice": "Web search results; offer validity is unverified" if source == "tavily" else "Fallback results; verify current issuer terms before relying on them."
     }
 
 

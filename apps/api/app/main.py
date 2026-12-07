@@ -1,6 +1,6 @@
 import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -62,7 +62,7 @@ app = FastAPI(
 # Set CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -108,8 +108,8 @@ def root():
 def spa_fallback(path: str):
     # Keep API routes above this catch-all; serve React routes from the same origin.
     if path.startswith("api/") or path.startswith("assets/"):
-        return {"detail": "Not Found"}
+        raise HTTPException(status_code=404, detail="Not Found")
     web_index = os.path.join(WEB_DIST, "index.html")
     if os.path.exists(web_index):
         return FileResponse(web_index)
-    return {"detail": "Not Found"}
+    raise HTTPException(status_code=404, detail="Not Found")

@@ -57,7 +57,7 @@ class TavilyService:
                 "offer": item.get("content", "")[:400],
                 "url": item.get("url", ""),
                 "source": "tavily",
-                "live": True,
+                "live": False,
                 "verified": False,
             })
         return offers
@@ -68,9 +68,6 @@ class TavilyService:
             offers = self.search_card_offers(card_name)
             if offers:
                 return offers, "tavily"
-        offers = gemini_service.search_card_offers(card_name)
-        if offers:
-            return offers, "gemini_fallback"
         return self._load_local_offers(card_name), "local_seed"
 
     def _load_local_offers(self, card_name: str) -> List[Dict[str, Any]]:
@@ -80,7 +77,7 @@ class TavilyService:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             offers = data.get("offers", data if isinstance(data, list) else [])
-            return [{**o, "source": "local_seed", "live": False, "verified": False} for o in offers]
+            return [{**o, "source": "local_seed", "live": False, "verified": False, "url": o.get("source_url", "")} for o in offers if o.get("issuer", "").split()[0].lower() in card_name.lower().split() and o.get("valid_till", "") >= datetime.now().date().isoformat()]
         except Exception:
             return []
 

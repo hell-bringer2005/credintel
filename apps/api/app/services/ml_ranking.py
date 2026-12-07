@@ -221,7 +221,7 @@ class MLRankingService:
             results = []
             for i, (score, card) in enumerate(zip(scores, cards)):
                 card["ml_score"] = float(score * 25 + 50)  # Scale to 0-100
-                card["algorithm"] = algorithm
+                card["algorithm"] = "weighted_standardized_heuristic"
                 card["key_factors"] = self._get_top_factors(features[i])
                 results.append(card)
 

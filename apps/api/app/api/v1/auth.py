@@ -9,23 +9,35 @@ from pydantic import BaseModel, Field
 from typing import Optional
 from datetime import datetime, timedelta, timezone
 from jose import JWTError, jwt
-from passlib.context import CryptContext
+import bcrypt
+from app.core.config import settings
 from app.db.session import get_db
 from app.models.user import User
 
 router = APIRouter()
 
 # Security config
-SECRET_KEY = "change_this_super_secret_jwt_key_32bytes_min_2026"
-ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 1440  # 24 hours
+SECRET_KEY = settings.JWT_SECRET_KEY
+ALGORITHM = settings.JWT_ALGORITHM
+ACCESS_TOKEN_EXPIRE_MINUTES = settings.ACCESS_TOKEN_EXPIRE_MINUTES
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+def hash_password(password: str) -> str:
+    raw = password.encode("utf-8")
+    if len(raw) > 72:
+        raise HTTPException(status_code=422, detail="Password must be at most 72 UTF-8 bytes.")
+    return bcrypt.hashpw(raw, bcrypt.gensalt()).decode("ascii")
+
+
+def verify_password(password: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("ascii"))
+    except (ValueError, TypeError):
+        return False
 
 
 class UserRegister(BaseModel):
     email: str = Field(..., json_schema_extra={"example": "user@example.com"})
-    password: str = Field(..., min_length=6, json_schema_extra={"example": "securepassword123"})
+    password: str = Field(..., min_length=10, max_length=72, json_schema_extra={"example": "securepassword123"})
     full_name: str = Field(..., json_schema_extra={"example": "John Doe"})
     monthly_income_inr: Optional[float] = Field(None, json_schema_extra={"example": 100000})
 
@@ -58,7 +70,7 @@ def register(req: UserRegister, db: Session = Depends(get_db)):
     # Create user
     user = User(
         email=req.email,
-        password_hash=pwd_context.hash(req.password),
+        password_hash=hash_password(req.password),
         full_name=req.full_name,
         monthly_income_inr=req.monthly_income_inr,
     )
@@ -74,7 +86,7 @@ def register(req: UserRegister, db: Session = Depends(get_db)):
 @router.post("/login", summary="Login and get JWT token")
 def login(req: UserLogin, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == req.email).first()
-    if not user or not pwd_context.verify(req.password, user.password_hash):
+    if not user or not verify_password(req.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
     token = create_access_token({"sub": user.email, "user_id": user.id})

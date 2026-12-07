@@ -16,7 +16,7 @@ def list_transfer_partners(db: Session = Depends(get_db)):
 
 @router.get("/convert", summary="Convert Card Points to Airline Miles / Hotel Points")
 def convert_points(
-    points: float = Query(10000.0, description="Amount of credit card reward points to convert"),
+    points: float = Query(10000.0, ge=0, le=100000000, description="Amount of credit card reward points to convert"),
     db: Session = Depends(get_db)
 ):
     service = TransferOptimizerService(db)

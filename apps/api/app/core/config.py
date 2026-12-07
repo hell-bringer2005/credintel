@@ -1,4 +1,5 @@
 import os
+import secrets
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -16,7 +17,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./credit_card_local.db"
     REDIS_URL: str = "redis://localhost:6379/0"
     
-    JWT_SECRET_KEY: str = "super_secret_dev_key_2026_change_in_prod"
+    JWT_SECRET_KEY: str = ""
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
     
@@ -27,3 +28,9 @@ class Settings(BaseSettings):
     NUTRIENT_API_KEY: str = ""
 
 settings = Settings()
+if not settings.JWT_SECRET_KEY:
+    if settings.ENVIRONMENT == "production":
+        raise RuntimeError("Set a strong JWT_SECRET_KEY in production.")
+    settings.JWT_SECRET_KEY = secrets.token_urlsafe(48)
+if len(settings.JWT_SECRET_KEY) < 32:
+    raise RuntimeError("JWT_SECRET_KEY must be at least 32 characters.")

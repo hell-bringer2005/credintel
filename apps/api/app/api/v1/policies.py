@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Body
 from sqlalchemy.orm import Session
 from typing import List, Dict, Any, Optional
 from app.db.session import get_db
-from app.models.user import UserUploadedDocument, FinePrintFinding
+from app.models.user import UserUploadedDocument, FinePrintFinding, User
+from app.core.policy_session import policy_owner
 from app.services.gemini import gemini_service
 from app.services.nutrient_pdf import nutrient_service
 from app.services.tavily import tavily_service
@@ -84,70 +85,12 @@ def _is_raw_pdf_binary(text: str) -> bool:
     return binary_count >= 2
 
 
-def _clean_raw_pdf_text(text: str) -> str:
-    """
-    Attempt to extract readable text from raw PDF binary paste.
-    PDFs contain text between 'BT' and 'ET' blocks or in streams.
-    """
-    # Try to extract readable text fragments
-    readable_parts = []
-    
-    # Extract text in parentheses (common in PDF text objects)
-    paren_texts = re.findall(r'\(([^)]+)\)', text)
-    for t in paren_texts:
-        if len(t) > 2 and t.isprintable() and not t.startswith('\\'):
-            readable_parts.append(t.decode('latin-1') if isinstance(t, bytes) else t)
-    
-    # Try to extract stream content
-    stream_pattern = rb'stream\s*(.*?)\s*endstream'
-    streams = re.findall(stream_pattern, text.encode('latin-1'), re.DOTALL)
-    for stream in streams:
-        try:
-            # Try zlib decompression
-            import zlib
-            decompressed = zlib.decompress(stream)
-            # Extract text from decompressed stream
-            text_fragments = re.findall(rb'[\x20-\x7E]{4,}', decompressed)
-            for frag in text_fragments:
-                readable_parts.append(frag.decode('ascii'))
-        except:
-            pass
-    
-    if readable_parts:
-        return "\n".join(readable_parts[:100])  # Limit to avoid spam
-    
-    return ""
-
-
-def _extract_text_from_pasted_content(content: str) -> str:
-    """
-    Handle pasted content that might be:
-    1. Plain text (MITC, T&C copy-paste) - use as-is
-    2. Raw PDF binary (%PDF-1.5...) - extract readable parts
-    3. Hex-encoded PDF - decode first
-    """
-    if not content:
-        return ""
-    
-    # Check for raw PDF binary
-    if _is_raw_pdf_binary(content):
-        cleaned = _clean_raw_pdf_text(content)
-        if cleaned:
-            return cleaned
-        else:
-            # Return a helpful message
-            return "[Raw PDF detected - please use the Upload PDF button for proper text extraction]"
-    
-    # Regular text
-    return content
-
-
 @router.post("/upload", summary="Upload Credit Card Policy Document")
-async def upload_policy_document(file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def upload_policy_document(file: UploadFile = File(...), db: Session = Depends(get_db), owner: str = Depends(policy_owner)):
     """
     Accepts a credit card policy document in PDF, DOCX, or TXT format.
     """
-    filename = file.filename or "document"
+    filename = os.path.basename((file.filename or "document").replace("\\", "/"))[:255]
     ext = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
 
     if ext not in ALLOWED_EXTENSIONS:
@@ -165,9 +108,16 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
     # Extract text
     full_text, pages = _extract_text_from_upload(filename, content)
     
+    if len(full_text) > 500000:
+        raise HTTPException(status_code=413, detail="Extracted text exceeds 500,000 characters.")
+    if not full_text.strip():
+        raise HTTPException(status_code=422, detail="No readable text; scanned PDFs require OCR.")
+    if db.get(User, owner) is None:
+        db.add(User(id=owner, email=f"{owner}@guest.invalid", full_name="Guest session", password_hash="!"))
+        db.flush()
     # Store in DB
     doc_obj = UserUploadedDocument(
-        user_id="default_user_sandbox",
+        user_id=owner,
         file_name=filename,
         file_hash=hashlib.sha256(content).hexdigest(),
         storage_path=f"/sandbox/uploads/{filename}",
@@ -220,12 +170,13 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
 async def analyze_with_gemini(
     document_id: str = Body(...),
     card_name: str = Body(default="Unknown Card"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    owner: str = Depends(policy_owner),
 ):
     """
     Analyze uploaded document with Gemini AI.
     """
-    doc = db.query(UserUploadedDocument).filter_by(id=document_id).first()
+    doc = db.query(UserUploadedDocument).filter_by(id=document_id, user_id=owner).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
 
@@ -289,7 +240,7 @@ def ask_question(
     db: Session = Depends(get_db)
 ):
     """Grounded Q&A"""
-    doc = db.query(UserUploadedDocument).filter_by(id=document_id).first()
+    doc = db.query(UserUploadedDocument).filter_by(id=document_id, user_id=owner).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
 
@@ -332,7 +283,7 @@ def ask_question(
 
 @router.get("/{document_id}/rag-status", summary="Get policy RAG status")
 def rag_status(document_id: str, db: Session = Depends(get_db)):
-    doc = db.query(UserUploadedDocument).filter_by(id=document_id).first()
+    doc = db.query(UserUploadedDocument).filter_by(id=document_id, user_id=owner).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
     return {"document_id": document_id, **policy_rag.get_stats(str(document_id))}
@@ -340,7 +291,7 @@ def rag_status(document_id: str, db: Session = Depends(get_db)):
 
 @router.get("/{document_id}/findings", summary="Get findings")
 def get_findings(document_id: str, db: Session = Depends(get_db)):
-    doc = db.query(UserUploadedDocument).filter_by(id=document_id).first()
+    doc = db.query(UserUploadedDocument).filter_by(id=document_id, user_id=owner).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
 
@@ -369,6 +320,7 @@ async def analyze_text_directly(
     text: str = Body(..., min_length=10),
     card_name: str = Body(default="Unknown Card"),
     db: Session = Depends(get_db),
+    owner: str = Depends(policy_owner),
 ):
     """
     Analyze pasted text directly. Handles:
@@ -382,7 +334,7 @@ async def analyze_text_directly(
         raise HTTPException(status_code=422, detail="Paste readable text of at most 200,000 characters.")
     from starlette.datastructures import UploadFile as StarletteUploadFile
     upload = StarletteUploadFile(file=io.BytesIO(cleaned_text.encode("utf-8")), filename="pasted-policy.txt")
-    result = await upload_policy_document(file=upload, db=db)
+    result = await upload_policy_document(file=upload, db=db, owner=owner)
     result["text_length"] = len(cleaned_text)
     result["gemini_analysis"] = gemini_service.analyze_policy_pdf(cleaned_text, card_name) if gemini_service.available else None
     return result
