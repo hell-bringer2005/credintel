@@ -158,8 +158,8 @@ class CardAdvisorLoader:
                     bank = Bank(
                         name=bank_name,
                         code=bank_code,
-                        logo_url=f"https://assets.example.com/logos/{bank_code.lower()}.png",
-                        website_url=f"https://www.{bank_code.lower()}.com",
+                        logo_url=None,
+                        website_url=None,
                     )
                     session.add(bank)
                     session.flush()
@@ -204,6 +204,25 @@ class CardAdvisorLoader:
             ver_obj = session.query(CardVersion).filter_by(
                 card_id=card_obj.id, version_name=version_name
             ).first()
+            if ver_obj and ver_obj.reward_program:
+                rp = ver_obj.reward_program
+                imported = [r for r in rp.rules if r.source and r.source.name.startswith("CardAdvisor Dataset")]
+                if imported and len(imported) == len(rp.rules):
+                    rp.currency_name = "Estimated INR reward value"
+                    rp.point_monetary_value_inr = 1.0
+                    rp.expiry_period_months = None
+                    ver_obj.forex_markup_percent = self._safe_float(row.get("forexMarkupPct")) if row.get("forexMarkupPct", "").strip() else -1
+                    ver_obj.apr_percent = self._safe_float(row.get("aprMonthlyPct")) * 12 if row.get("aprMonthlyPct", "").strip() else -1
+                    for rule in imported:
+                        rule.source.source_type = "THIRD_PARTY_DATASET"
+                        rule.source.verification_status = "UNVERIFIED"
+                        rule.source.confidence_score = 0.0
+                        if rule.rule_type == "BASE":
+                            rule.point_rate_percent = self._safe_float(row.get("rewardRateMinPct"))
+                            rule.min_tx_amount = 0.0
+                        else:
+                            session.delete(rule)
+                continue
             if not ver_obj:
                 annual_fee = self._safe_float(row.get("annualFeeRs"))
                 joining_fee = self._safe_float(row.get("joiningFeeRs"))
@@ -221,8 +240,8 @@ class CardAdvisorLoader:
                     annual_fee=annual_fee,
                     renewal_fee=annual_fee,
                     fee_waiver_spend_threshold=fee_waiver if fee_waiver and fee_waiver > 0 else None,
-                    forex_markup_percent=forex if forex > 0 else 3.5,
-                    apr_percent=apr if apr > 0 else 42.0,
+                    forex_markup_percent=forex if row.get("forexMarkupPct", "").strip() else -1,
+                    apr_percent=apr * 12 if row.get("aprMonthlyPct", "").strip() else -1,
                 )
                 session.add(ver_obj)
                 session.flush()
@@ -232,9 +251,9 @@ class CardAdvisorLoader:
                 source = Source(
                     name=f"CardAdvisor Dataset — {row.get('name', card_key)}",
                     url=row.get("url", f"https://cardadvisor.in/cards/{card_key}"),
-                    source_type="OFFICIAL_DOCUMENT",
-                    verification_status="HUMAN_VERIFIED",
-                    confidence_score=1.0,
+                    source_type="THIRD_PARTY_DATASET",
+                    verification_status="UNVERIFIED",
+                    confidence_score=0.0,
                     effective_date=datetime.strptime(row.get("lastVerified", "2024-01-01"), "%Y-%m-%d").date() if row.get("lastVerified") else datetime(2024, 1, 1).date(),
                 )
                 session.add(source)
@@ -250,9 +269,9 @@ class CardAdvisorLoader:
                 rp_obj = RewardProgram(
                     card_version_id=ver_obj.id,
                     program_name=f"{row.get('name', card_key)} Rewards",
-                    currency_name="Reward Points",
-                    point_monetary_value_inr=0.25,
-                    expiry_period_months=36,
+                    currency_name="Estimated INR reward value",
+                    point_monetary_value_inr=1.0,
+                    expiry_period_months=None,
                     redemption_fee_inr=0.0,
                 )
                 session.add(rp_obj)
@@ -264,8 +283,8 @@ class CardAdvisorLoader:
                     rule_type="BASE",
                     category="GENERAL",
                     multiplier=1.0,
-                    point_rate_percent=reward_min if reward_min > 0 else 1.0,
-                    min_tx_amount=100.0,
+                    point_rate_percent=reward_min,
+                    min_tx_amount=0.0,
                     max_tx_amount=None,
                     cap_points=None,
                     cap_period=None,
@@ -275,23 +294,7 @@ class CardAdvisorLoader:
                 session.add(base_rule)
                 counts["rules_created"] += 1
 
-                # Create accelerated rule if max > min
-                if reward_max > reward_min:
-                    accel_rule = RewardRule(
-                        reward_program_id=rp_obj.id,
-                        rule_type="ACCELERATED",
-                        category="SHOPPING",
-                        multiplier=round(reward_max / reward_min, 1) if reward_min > 0 else 5.0,
-                        point_rate_percent=reward_max,
-                        min_tx_amount=100.0,
-                        max_tx_amount=None,
-                        cap_points=None,
-                        cap_period="MONTHLY",
-                        channel="ONLINE",
-                        source_id=source.id,
-                    )
-                    session.add(accel_rule)
-                    counts["rules_created"] += 1
+                # No category mapping is supplied by the dataset; do not invent accelerated rules.
 
         session.commit()
         return counts

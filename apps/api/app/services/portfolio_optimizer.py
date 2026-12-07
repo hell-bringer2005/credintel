@@ -7,6 +7,7 @@ identifies unused perks, and computes incremental annual value of adding a new c
 from typing import Dict, List, Any
 from sqlalchemy.orm import Session
 from app.models.card import Card, CardVersion
+from app.services.reward_math import estimate, normalize_spending, NOTICE
 
 
 class PortfolioOptimizerService:
@@ -28,6 +29,8 @@ class PortfolioOptimizerService:
             if v:
                 versions.append((c, v))
 
+        monthly_spending = normalize_spending(monthly_spending)
+        allocated = {c.slug: {} for c, v in versions if v.reward_program}
         total_monthly_spend = sum(monthly_spending.values())
         annual_spend = total_monthly_spend * 12
 
@@ -45,24 +48,19 @@ class PortfolioOptimizerService:
                 rp = v.reward_program
                 if not rp:
                     continue
-                exclusions = {ex.category_name.upper() for ex in v.reward_exclusions}
-                if cat_upper in exclusions:
-                    continue
-
-                rules = {r.category: r for r in rp.rules}
-                rule = rules.get(cat_upper) or rules.get("GENERAL")
-                rate = rule.point_rate_percent if rule else 1.0
-                pts = (amount * rate) / 100.0
-                if rule and rule.cap_points:
-                    pts = min(pts, rule.cap_points)
-
-                val_inr = pts * rp.point_monetary_value_inr
+                previous = allocated[card.slug]
+                before = estimate(v, previous)["annual_reward"]
+                after = estimate(v, {**previous, cat: amount})["annual_reward"]
+                val_inr = max(0, (after - before) / 12)
+                rate = val_inr / amount * 100 if amount else 0
                 if val_inr > best_val:
                     best_val = val_inr
                     best_rate = rate
                     best_card_name = card.name
                     best_card_slug = card.slug
 
+            if best_card_slug and best_val > 0:
+                allocated[best_card_slug][cat] = amount
             category_routing[cat] = {
                 "monthly_spend_inr": amount,
                 "best_card_to_use": best_card_name or "Cash / Any Card",
@@ -83,5 +81,7 @@ class PortfolioOptimizerService:
             "total_annual_fees_inr": total_annual_fees,
             "optimized_annual_rewards_inr": round(optimized_annual_rewards, 2),
             "net_portfolio_annual_value_inr": round(net_portfolio_annual_value, 2),
-            "best_card_per_category": category_routing
+            "best_card_per_category": category_routing,
+            "method": "greedy marginal base-reward allocation",
+            "estimate_notice": NOTICE
         }
