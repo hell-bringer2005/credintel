@@ -8,6 +8,11 @@ from __future__ import annotations
 
 import json
 import os
+import base64
+import hashlib
+from cryptography.fernet import Fernet, InvalidToken
+from app.core.config import settings
+from threading import RLock
 from collections import OrderedDict
 import re
 from pathlib import Path
@@ -18,7 +23,8 @@ from sklearn.metrics.pairwise import cosine_similarity
 
 
 RAG_ROOT = Path(os.environ.get("RAG_DATA_DIR", str(Path(__file__).resolve().parents[4] / "data" / "rag")))
-RAG_ROOT.mkdir(parents=True, exist_ok=True)
+RAG_ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
+_CIPHER = Fernet(base64.urlsafe_b64encode(hashlib.sha256(("rag-storage:" + settings.JWT_SECRET_KEY).encode()).digest()))
 
 
 class PolicyRAG:
@@ -78,7 +84,10 @@ class PolicyRAG:
 
         # Persist the source chunks only; the vectorizer is rebuilt lazily after restart.
         path = RAG_ROOT / f"{document_id}.json"
-        path.write_text(json.dumps({"file_name": file_name, "chunks": chunks}, ensure_ascii=False), encoding="utf-8")
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(_CIPHER.encrypt(json.dumps({"file_name": file_name, "chunks": chunks}, ensure_ascii=False).encode("utf-8")))
+        tmp.chmod(0o600)
+        tmp.replace(path)
         return {"chunks": len(chunks), "pages": len(pages)}
 
     def _remember(self, document_id, index):
@@ -90,7 +99,10 @@ class PolicyRAG:
         path = RAG_ROOT / f"{document_id}.json"
         if not path.exists():
             return False
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            payload = json.loads(_CIPHER.decrypt(path.read_bytes()))
+        except (InvalidToken, ValueError, OSError):
+            return False
         chunks = payload.get("chunks", [])
         if not chunks:
             return False
@@ -117,6 +129,11 @@ class PolicyRAG:
             item["file_name"] = idx["file_name"]
             results.append(item)
         return results
+
+    def get_document_text(self, document_id: str) -> str:
+        if document_id not in self._indexes and not self._load_from_disk(document_id):
+            return ""
+        return "\n\n".join(f"Page {c['page_number']}: {c['text']}" for c in self._indexes[document_id]["chunks"])[:100000]
 
     def get_stats(self, document_id: str) -> Dict[str, Any]:
         if document_id not in self._indexes and not self._load_from_disk(document_id):

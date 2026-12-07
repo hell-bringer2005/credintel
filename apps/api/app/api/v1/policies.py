@@ -185,7 +185,7 @@ async def analyze_with_gemini(
 
     findings = db.query(FinePrintFinding).filter_by(document_id=doc.id).all()
     
-    # Build context from findings
+    # Build context from indexed source passages, with findings as fallback
     context_parts = []
     for f in findings:
         part = f"[{f.severity}] {f.title}\n"
@@ -197,12 +197,12 @@ async def analyze_with_gemini(
             part += f"Exact Text: {f.excerpt_text}\n"
         context_parts.append(part)
     
-    full_context = "\n\n".join(context_parts)
+    full_context = policy_rag.get_document_text(str(doc.id)) or "\n\n".join(context_parts)
 
     analysis = gemini_service.analyze_policy_pdf(full_context, card_name)
 
     # Enrich with Tavily data if available
-    if tavily_service.available and card_name != "Unknown Card":
+    if False:  # Uploaded policy analysis must not leak document names to web search.
         tavily_data = tavily_service.search_card_info(card_name)
         if tavily_data.get("answer"):
             analysis["tavily_summary"] = tavily_data["answer"]
@@ -237,7 +237,8 @@ def generate_pros_cons(card_data: Dict[str, Any] = Body(...)):
 def ask_question(
     document_id: str = Body(...),
     question: str = Body(..., min_length=3, max_length=2000),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    owner: str = Depends(policy_owner),
 ):
     """Grounded Q&A"""
     doc = db.query(UserUploadedDocument).filter_by(id=document_id, user_id=owner).first()
@@ -282,7 +283,7 @@ def ask_question(
 
 
 @router.get("/{document_id}/rag-status", summary="Get policy RAG status")
-def rag_status(document_id: str, db: Session = Depends(get_db)):
+def rag_status(document_id: str, db: Session = Depends(get_db), owner: str = Depends(policy_owner)):
     doc = db.query(UserUploadedDocument).filter_by(id=document_id, user_id=owner).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
@@ -290,7 +291,7 @@ def rag_status(document_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/{document_id}/findings", summary="Get findings")
-def get_findings(document_id: str, db: Session = Depends(get_db)):
+def get_findings(document_id: str, db: Session = Depends(get_db), owner: str = Depends(policy_owner)):
     doc = db.query(UserUploadedDocument).filter_by(id=document_id, user_id=owner).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
