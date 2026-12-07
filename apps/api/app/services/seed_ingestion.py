@@ -104,6 +104,8 @@ class SeedIngestionService:
 
             for v in c.get("versions", []):
                 ver_obj = session.query(CardVersion).filter_by(card_id=card_obj.id, version_name=v["version_name"]).first()
+                if ver_obj:
+                    continue  # Existing version already has its associated seed rules.
                 if not ver_obj:
                     ver_obj = CardVersion(
                         card_id=card_obj.id,
