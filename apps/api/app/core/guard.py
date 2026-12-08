@@ -5,6 +5,7 @@ limiter before scaling horizontally. No untrusted forwarded headers are read.
 """
 from collections import OrderedDict
 from time import monotonic
+import asyncio
 from starlette.responses import JSONResponse
 from app.core.config import settings
 
@@ -93,8 +94,12 @@ class RequestGuard:
             if declared < 0 or declared > limit:
                 return await reject(413, "Request body too large.")
             parts = bytearray()
+            deadline = monotonic() + 30
             while True:
-                message = await receive()
+                try:
+                    message = await asyncio.wait_for(receive(), timeout=max(0.01, deadline - monotonic()))
+                except TimeoutError:
+                    return await reject(408, "Request upload timed out.")
                 if message["type"] == "http.disconnect":
                     return
                 chunk = message.get("body", b"")
@@ -114,6 +119,8 @@ class RequestGuard:
             receive = bounded_receive
 
         if expensive:
+            if production and self.active_expensive >= 4:
+                return await reject(503, "Service busy; retry shortly.", 5)
             self.active_expensive += 1
         try:
             await self.app(scope, receive, secured_send)

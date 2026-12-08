@@ -48,3 +48,11 @@ htmlcov/
 docker-compose.yml
 Dockerfile
 .dockerignore
+
+# Never copy local secret variants or runtime backups into the image
+.env*
+**/.env*
+!.env.example
+backups/
+*.db-wal
+*.db-shm

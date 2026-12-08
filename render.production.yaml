@@ -1,0 +1,31 @@
+# Optional PAID single-instance Blueprint. Do not create until hosting costs are approved.
+# Set PUBLIC_ORIGIN to the actual HTTPS URL. Generate the Fernet key independently.
+services:
+  - type: web
+    name: credintel-production
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    numInstances: 1
+    disk:
+      name: credintel-data
+      mountPath: /var/lib/credintel
+      sizeGB: 1
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: PUBLIC_ORIGIN
+        sync: false
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: RAG_ENCRYPTION_KEY
+        sync: false
+      - key: DATABASE_URL
+        value: sqlite:////var/lib/credintel/credit_cards.db
+      - key: RAG_DATA_DIR
+        value: /var/lib/credintel/rag
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+    healthCheckPath: /api/v1/health

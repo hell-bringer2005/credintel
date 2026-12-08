@@ -9,4 +9,4 @@ router = APIRouter()
 def get_data_quality_report(db: Session = Depends(get_db)):
     auditor = DataQualityAuditor(db)
     result = auditor.audit_all()
-    return result
+    return {**result, "notice": "Public catalogue integrity checks, not verification of current issuer terms."}

@@ -75,6 +75,7 @@ export default function App() {
   const [qaAnswer, setQaAnswer] = useState<any>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [geminiAnalysis, setGeminiAnalysis] = useState<any>(null);
+  const [cloudAI, setCloudAI] = useState(false);
   const [policyDocumentId, setPolicyDocumentId] = useState<string | null>(null);
   const [policyQuestion, setPolicyQuestion] = useState('What are the reward exclusions and caps?');
   const [policyAnswer, setPolicyAnswer] = useState<any>(null);
@@ -254,7 +255,7 @@ export default function App() {
       const res = await fetch(`${API_BASE}/policies/analyze-text`, { credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: uploadedPolicyText, card_name: 'Uploaded Card' })
+        body: JSON.stringify({ text: uploadedPolicyText, card_name: 'Uploaded Card', cloud_ai: cloudAI })
       });
       
       if (res.ok) {
@@ -322,11 +323,11 @@ export default function App() {
         setPolicyAnswer(null);
         setIsUploading(false);
         
-        if (geminiAvailable && data.document_id) {
+        if (cloudAI && geminiAvailable && data.document_id) {
           const geminiRes = await fetch(`${API_BASE}/policies/analyze-with-gemini`, { credentials: 'include',
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ document_id: data.document_id, card_name: file.name.replace('.pdf', '') })
+            body: JSON.stringify({ document_id: data.document_id, card_name: 'Uploaded Card', cloud_ai: true })
           });
           if (geminiRes.ok) {
             const geminiData = await geminiRes.json();
@@ -353,6 +354,14 @@ export default function App() {
     xhr.send(formData);
   };
 
+  const deletePolicy = async () => {
+    if (!policyDocumentId) return;
+    try {
+      const res = await fetch(`${API_BASE}/policies/${policyDocumentId}`, {method:'DELETE',credentials:'include'});
+      if (!res.ok) throw new Error();
+      setPolicyDocumentId(null); setPolicyAnswer(null); setAnalyzerFindings([]); setGeminiAnalysis(null); setUploadedFileName(''); setUploadedFile(null); setUploadedPolicyText('');
+    } catch { setFeatureError('Could not delete the policy. Try again.'); }
+  };
   const askPolicy = async () => {
     if (!policyDocumentId || !policyQuestion.trim()) return;
     setAskingPolicy(true);
@@ -361,7 +370,7 @@ export default function App() {
       const res = await fetch(`${API_BASE}/policies/ask`, { credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ document_id: policyDocumentId, question: policyQuestion })
+        body: JSON.stringify({ document_id: policyDocumentId, question: policyQuestion, cloud_ai: cloudAI })
       });
       const data = await res.json();
       if (res.ok) setPolicyAnswer(data);
@@ -567,8 +576,10 @@ export default function App() {
             <div className="glass-panel p-8 rounded-3xl space-y-6">
               <div className="flex items-center space-x-3">
                 <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center"><Brain className="w-5 h-5 text-purple-400" /></div>
-                <div><h2 className="text-2xl font-black text-white">AI Policy Analyzer</h2><p className="text-slate-400 text-xs">Upload PDF or paste text → Extract hidden charges → Get AI insights</p></div>
+                <div><h2 className="text-2xl font-black text-white">AI Policy Analyzer</h2><p className="text-slate-400 text-xs">Upload public issuer policy text to find possible clauses and their sources.</p></div>
               </div>
+              <p className="text-sm text-amber-300">Public issuer policies only. Do not upload bank statements, card numbers or personal records. Policies are automatically removed after the configured retention period (24 hours by default).</p>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={cloudAI} disabled={!geminiAvailable} onChange={e=>setCloudAI(e.target.checked)}/> Allow sending policy excerpts and questions to Google Gemini for this analysis (optional).</label>
               {!geminiAvailable && (
                 <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-sm"><AlertTriangle className="w-4 h-4 inline mr-2" />Gemini AI not configured.</div>
               )}
@@ -592,7 +603,7 @@ export default function App() {
                   <div className="p-8 rounded-2xl border-2 border-dashed border-slate-700 bg-slate-900/50 text-center">
                     <Upload className="w-12 h-12 text-slate-500 mx-auto mb-3" />
                     <p className="text-slate-400 mb-2">Upload your card's policy PDF (up to 100 pages)</p>
-                    <p className="text-xs text-slate-500 mb-4">We'll extract text and analyze hidden charges with AI</p>
+                    <p className="text-xs text-slate-500 mb-4">Extract readable policy text and highlight possible clauses.</p>
                     <input type="file" accept=".pdf,.txt,.docx" onChange={handlePdfUpload} className="block mx-auto text-sm text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-purple-500 file:text-white hover:file:bg-purple-600 file:cursor-pointer" />
                   </div>
                   {isUploading && (
@@ -620,6 +631,7 @@ export default function App() {
               <div className="glass-panel p-8 rounded-3xl space-y-5 border border-cyan-500/20">
                 <div>
                   <h3 className="text-lg font-black text-white flex items-center gap-2"><Search className="w-5 h-5 text-cyan-400" />Policy Q&A — RAG</h3>
+                <button onClick={deletePolicy} className="text-red-400 text-sm">Delete uploaded policy</button>
                   <p className="text-xs text-slate-400 mt-1">Questions are answered from retrieved passages of the uploaded document, with page citations.</p>
                 </div>
                 <div className="flex flex-col md:flex-row gap-3">
@@ -671,7 +683,7 @@ export default function App() {
             )}
             {analyzerFindings.length > 0 && (
               <div className="glass-panel p-8 rounded-3xl">
-                <h3 className="text-lg font-black text-white mb-4 flex items-center space-x-2"><AlertTriangle className="w-5 h-5 text-amber-400" /><span>Detected Fine Print ({analyzerFindings.length})</span></h3>
+                <h3 className="text-lg font-black text-white mb-4 flex items-center space-x-2"><AlertTriangle className="w-5 h-5 text-amber-400" /><span>Possible Fine Print Clauses ({analyzerFindings.length})</span></h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {analyzerFindings.map((f, idx) => (
                     <div key={idx} className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
@@ -761,7 +773,7 @@ export default function App() {
               </div>
               <div className="mb-8">
                 <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-lg font-bold text-white flex items-center space-x-2"><Brain className="w-5 h-5 text-purple-400" /><span>AI Analysis</span></h3>
+                  <h3 className="text-lg font-bold text-white flex items-center space-x-2"><Brain className="w-5 h-5 text-purple-400" /><span>Card insights</span></h3>
                   {!aiInsights && geminiAvailable && (
                     <button onClick={generateAIInsights} disabled={loadingAI} className="flex items-center space-x-2 px-4 py-2 rounded-xl bg-purple-500/10 border border-purple-500/30 text-purple-300 text-sm hover:bg-purple-500/20">
                       {loadingAI ? <Loader className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
@@ -781,7 +793,7 @@ export default function App() {
                     </div>
                     {aiInsights.verdict && (
                       <div className="md:col-span-2 p-4 rounded-xl bg-slate-900 border border-slate-800">
-                        <span className="text-xs text-slate-400 block mb-1">AI Verdict</span>
+                        <span className="text-xs text-slate-400 block mb-1">Catalogue summary</span>
                         <p className="text-white font-medium">{aiInsights.verdict}</p>
                         <div className="flex gap-4 mt-2 text-xs"><span className="text-emerald-400">Best for: {aiInsights.best_for}</span><span className="text-red-400">Not for: {aiInsights.not_for}</span></div>
                       </div>
@@ -790,7 +802,7 @@ export default function App() {
                 ) : (
                   <div className="p-8 rounded-2xl bg-slate-900/50 border border-slate-800 text-center">
                     <Brain className="w-12 h-12 text-slate-600 mx-auto mb-3" />
-                    <p className="text-slate-400">Click "Generate AI Insights" for personalized pros/cons</p>
+                    <p className="text-slate-400">No verified insights available.</p>
                   </div>
                 )}
               </div>
