@@ -114,11 +114,11 @@ class PolicyAnalyzerService:
                         "category": rule["category"],
                         "severity": rule["severity"],
                         "title": rule["title"],
-                        "explanation": rule["explanation"],
-                        "amount_or_rate": rule["amount"],
+                        "explanation": "Potential policy clause detected by a keyword rule. Read the source excerpt to determine the exact fee, rate or condition.",
+                        "amount_or_rate": None,
                         "page_number": page_num,
                         "section_title": f"Page {page_num} Policy Excerpt",
-                        "excerpt_text": f"...{excerpt}..."
+                        "excerpt_text": excerpt
                     })
 
         return findings
