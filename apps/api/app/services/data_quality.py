@@ -22,6 +22,8 @@ class DataQualityAuditor:
         issues: List[Dict[str, Any]] = []
         total_checks = 0
         passed_checks = 0
+        rules_total = 0
+        verified_rules = 0
 
         versions = self.session.query(CardVersion).all()
         for v in versions:
@@ -79,6 +81,7 @@ class DataQualityAuditor:
                 passed_checks += 1
                 # Check 5: Reward Rate Sanity
                 for r in rp.rules:
+                    rules_total += 1
                     total_checks += 1
                     if r.point_rate_percent < 0 or r.point_rate_percent > 33.0:
                         issues.append({
@@ -101,22 +104,27 @@ class DataQualityAuditor:
                         })
                     else:
                         source = self.session.get(Source, r.source_id)
-                        if not source or source.verification_status != "HUMAN_VERIFIED":
+                        if source:
+                            passed_checks += 1
+                        if source and source.verification_status == "HUMAN_VERIFIED":
+                            verified_rules += 1
+                        else:
                             issues.append({
                                 "severity": "INFO",
                                 "entity": "RewardRule",
                                 "id": r.id,
                                 "issue": f"Rule relies on unverified source '{source.name if source else 'missing'}'"
                             })
-                        else:
-                            passed_checks += 1
 
-        quality_score = round((passed_checks / total_checks) * 100, 2) if total_checks > 0 else 100.0
+        quality_score = round((passed_checks / total_checks) * 100, 2) if total_checks > 0 else 0.0
 
         return {
             "total_checks_evaluated": total_checks,
             "checks_passed": passed_checks,
             "quality_score_percent": quality_score,
+            "issuer_verification_coverage_percent": round(100 * verified_rules / rules_total, 2) if rules_total else 0,
+            "verified_reward_rules": verified_rules,
+            "reward_rules_count": rules_total,
             "total_issues_found": len(issues),
             "critical_issues_count": sum(1 for i in issues if i["severity"] == "CRITICAL"),
             "important_issues_count": sum(1 for i in issues if i["severity"] == "IMPORTANT"),
@@ -128,7 +136,7 @@ class DataQualityAuditor:
         res = self.audit_all()
         md = [
             "# Data Quality Audit Report — Indian Credit Card Platform",
-            f"**Audit Quality Score**: `{res['quality_score_percent']}%`",
+            f"**Structural Quality Score**: `{res['quality_score_percent']}%`",
             f"**Total Checks Evaluated**: {res['total_checks_evaluated']}",
             f"**Passed Checks**: {res['checks_passed']}",
             f"**Total Issues**: {res['total_issues_found']} (Critical: {res['critical_issues_count']}, Important: {res['important_issues_count']}, Info: {res['info_issues_count']})",
@@ -136,7 +144,7 @@ class DataQualityAuditor:
             "## Detected Data Quality Issues",
         ]
         if not res["issues"]:
-            md.append("🎉 **Zero Data Quality Issues Found! All card specs, fees, reward rates, and provenance records passed validation.**")
+            md.append("🎉 **Zero Data Quality Issues Found! Structural checks passed; this does not establish current issuer accuracy.**")
         else:
             md.append("| Severity | Entity | Issue Description |")
             md.append("|---|---|---|")

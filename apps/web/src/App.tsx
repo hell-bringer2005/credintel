@@ -142,6 +142,14 @@ export default function App() {
     } catch (e) { setFeatureError(e instanceof Error ? e.message : 'Authentication failed.'); }
     finally { setAuthBusy(false); }
   };
+  const deleteAccount = async () => {
+    if (!authPassword || !window.confirm('Delete your account, wallet and uploaded policies permanently?')) return;
+    try {
+      const res = await fetch(`${API_BASE}/auth/me`, {method:'DELETE',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:authPassword})});
+      if (!res.ok) throw new Error();
+      setAuthPassword(''); setAccount(null); setWalletCards(readGuestWallet()); setPolicyDocumentId(null); setPolicyAnswer(null); setAnalyzerFindings([]); setGeminiAnalysis(null);
+    } catch { setFeatureError('Account deletion failed. Check your password.'); }
+  };
   const signOut = async () => {
     try {
       const res = await fetch(`${API_BASE}/auth/logout`, {method:'POST',credentials:'include'});
@@ -490,7 +498,7 @@ export default function App() {
           </nav>
           {geminiAvailable && (
             <div className="hidden lg:flex items-center space-x-2 px-3 py-1.5 rounded-full bg-purple-500/10 border border-purple-500/30 text-purple-300 text-xs font-semibold">
-              <Brain className="w-4 h-4 text-purple-400" /><span>AI Ready</span>
+              <Brain className="w-4 h-4 text-purple-400" /><span>AI configured</span>
             </div>
           )}
         </div>
@@ -692,6 +700,7 @@ export default function App() {
                       </div>
                       <h4 className="font-extrabold text-white text-sm">{f.title}</h4>
                       {f.explanation && <p className="text-xs text-slate-300">{f.explanation}</p>}
+                      {f.excerpt_text && <blockquote className="text-xs text-cyan-200 border-l border-cyan-600 pl-2">Page/section {f.page_number}: {f.excerpt_text}</blockquote>}
                     </div>
                   ))}
                 </div>
@@ -703,8 +712,8 @@ export default function App() {
         {activeTab === 'offers' && (
           <div className="space-y-6">
             <div className="glass-panel p-6 rounded-3xl">
-              <h2 className="text-2xl font-black text-white mb-4 flex items-center space-x-2"><Tag className="w-6 h-6 text-amber-400" /><span>Live Offers</span></h2>
-              <p className="text-slate-400 text-sm mb-4">Select a card to view ongoing offers from the web</p>
+              <h2 className="text-2xl font-black text-white mb-4 flex items-center space-x-2"><Tag className="w-6 h-6 text-amber-400" /><span>Offer search</span></h2>
+              <p className="text-slate-400 text-sm mb-4">Select a card to find unverified offer search results. Check current issuer terms.</p>
               <select value={selectedOfferCard} onChange={e => { setSelectedOfferCard(e.target.value); fetchLiveOffers(e.target.value); }} className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-200">
                 <option value="">Select a card...</option>
                 {cards.map(c => <option key={c.slug} value={c.name}>{c.name}</option>)}
@@ -898,7 +907,7 @@ export default function App() {
         {activeTab === 'account' && (
           <div className="glass-panel p-6 rounded-3xl max-w-lg space-y-4">
             <h2 className="text-2xl font-bold">{account ? 'Your account' : registerMode ? 'Create account' : 'Sign in'}</h2>
-            {account ? <><p>{account.full_name}</p><p className="text-slate-400">{account.email}</p><p className="text-sm">Your card selections are saved to your account. Do not enter card numbers or statements containing personal information.</p><button onClick={signOut} className="text-emerald-400">Sign out</button></> :
+            {account ? <><p>{account.full_name}</p><p className="text-slate-400">{account.email}</p><p className="text-sm">Your card selections are saved to your account. Do not enter card numbers or statements containing personal information.</p><button onClick={signOut} className="text-emerald-400">Sign out</button><div className="border-t border-slate-700 pt-4"><label className="block text-sm">Confirm password to delete account <input type="password" autoComplete="current-password" value={authPassword} onChange={e=>setAuthPassword(e.target.value)} className="block w-full bg-slate-900 rounded p-2"/></label><button disabled={!authPassword} onClick={deleteAccount} className="text-red-400 mt-2">Delete account</button></div></> :
               <form onSubmit={submitAuth} className="space-y-4">
                 {registerMode && <label className="block">Name <input required value={authName} onChange={e=>setAuthName(e.target.value)} className="block w-full bg-slate-900 rounded p-2"/></label>}
                 <label className="block">Email <input required type="email" value={authEmail} onChange={e=>setAuthEmail(e.target.value)} className="block w-full bg-slate-900 rounded p-2"/></label>

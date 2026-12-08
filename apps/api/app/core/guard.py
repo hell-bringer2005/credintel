@@ -14,6 +14,7 @@ class RequestGuard:
         self.app = app
         self.buckets = OrderedDict()
         self.active_expensive = 0
+        self.active_bodies = 0
 
     def take(self, key, limit, period):
         now = monotonic()
@@ -64,7 +65,7 @@ class RequestGuard:
                 return await reject(403, "Cross-site write rejected.")
 
         group = None
-        if path in ("/api/v1/auth/login", "/api/v1/auth/register"):
+        if path in ("/api/v1/auth/login", "/api/v1/auth/register") or (path == "/api/v1/auth/me" and method == "DELETE"):
             group = "auth"
         elif path in ("/api/v1/policies/upload", "/api/v1/policies/analyze-text"):
             group = "upload"
@@ -84,6 +85,19 @@ class RequestGuard:
             if expensive and self.active_expensive >= 4:
                 return await reject(503, "Service busy; retry shortly.", 5)
 
+        # Reserve a bounded number of body readers before buffering any request.
+        body_slot = api and write
+        if body_slot and self.active_bodies >= 8:
+            return await reject(503, "Service busy; retry shortly.", 5)
+        if body_slot:
+            self.active_bodies += 1
+        try:
+            await self._dispatch(scope, receive, secured_send, reject, api, write, expensive, production, path, headers)
+        finally:
+            if body_slot:
+                self.active_bodies -= 1
+
+    async def _dispatch(self, scope, receive, secured_send, reject, api, write, expensive, production, path, headers):
         # Enforce body size before multipart/JSON parsing, including chunked requests.
         if api and write:
             limit = 11 * 1024 * 1024 if path.endswith("/policies/upload") else 1024 * 1024
@@ -103,6 +117,8 @@ class RequestGuard:
                 if message["type"] == "http.disconnect":
                     return
                 chunk = message.get("body", b"")
+                if monotonic() > deadline:
+                    return await reject(408, "Request upload timed out.")
                 if len(parts) + len(chunk) > limit:
                     return await reject(413, "Request body too large.")
                 parts.extend(chunk)

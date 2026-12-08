@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import Request, Response, HTTPException, Depends
 from sqlalchemy.orm import Session
 from app.db.session import get_db
-from app.models.user import User
+from app.models.user import User, AuthSession
 from jose import jwt, JWTError
 from app.core.config import settings
 
@@ -28,6 +28,9 @@ def account_user_id(request: Request, db: Session = Depends(get_db)) -> str:
         if payload.get("purpose") == "policy_guest":
             raise ValueError()
         user_id = str(uuid.UUID(payload["user_id"]))
+        session = db.get(AuthSession, str(uuid.UUID(payload["jti"])))
+        if not session or session.user_id != user_id or session.expires_at <= datetime.now(timezone.utc).replace(tzinfo=None):
+            raise ValueError()
         user = db.get(User, user_id)
         if not user or user.email.endswith("@guest.invalid"):
             raise ValueError()

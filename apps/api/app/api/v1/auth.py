@@ -3,7 +3,7 @@ Authentication API
 JWT-based auth with register, login, and token refresh.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Response, Request, status
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from pydantic import BaseModel, Field
@@ -13,9 +13,11 @@ from jose import JWTError, jwt
 import bcrypt
 from app.core.config import settings
 from app.db.session import get_db
-from app.models.user import User, UserCard
+from app.models.user import User, UserCard, AuthSession
 from app.models.card import Card, CardVersion
 from app.core.policy_session import AUTH_COOKIE, account_user_id
+from app.services.policy_rag import policy_rag
+import re
 
 router = APIRouter()
 
@@ -46,7 +48,7 @@ class UserRegister(BaseModel):
 
 
 class UserLogin(BaseModel):
-    email: str = Field(..., json_schema_extra={"example": "user@example.com"})
+    email: str = Field(..., min_length=3, max_length=254, json_schema_extra={"example": "user@example.com"})
     password: str = Field(..., min_length=1, max_length=72, json_schema_extra={"example": "securepassword123"})
 
 
@@ -56,16 +58,19 @@ class TokenResponse(BaseModel):
     expires_in_minutes: int = ACCESS_TOKEN_EXPIRE_MINUTES
 
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
-    to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
-    to_encode.update({"exp": expire})
-    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+def create_access_token(user: User, db: Session):
+    expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    session = AuthSession(user_id=user.id, expires_at=expire.replace(tzinfo=None))
+    db.add(session)
+    db.flush()
+    token = jwt.encode({"sub": user.id, "user_id": user.id, "jti": session.id, "exp": expire}, SECRET_KEY, algorithm=ALGORITHM)
+    db.commit()
+    return token
 
 
 @router.post("/register", summary="Register new user")
 def register(req: UserRegister, response: Response, db: Session = Depends(get_db)):
-    if "@" not in req.email or req.email.strip().lower().endswith("@guest.invalid"):
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", req.email.strip()) or req.email.strip().lower().endswith("@guest.invalid"):
         raise HTTPException(status_code=422, detail="Use a valid email address.")
     # Check if user exists
     existing = db.query(User).filter(User.email == req.email.strip().lower()).first()
@@ -88,7 +93,7 @@ def register(req: UserRegister, response: Response, db: Session = Depends(get_db
     db.refresh(user)
     
     # Generate token
-    token = create_access_token({"sub": user.email, "user_id": user.id})
+    token = create_access_token(user, db)
     response.set_cookie(AUTH_COOKIE, token, httponly=True, secure=settings.ENVIRONMENT == "production", samesite="strict", max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60)
     return {"access_token": token, "token_type": "bearer", "user_id": user.id}
 
@@ -99,14 +104,27 @@ def login(req: UserLogin, response: Response, db: Session = Depends(get_db)):
     if not user or not verify_password(req.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
-    token = create_access_token({"sub": user.email, "user_id": user.id})
+    token = create_access_token(user, db)
     response.set_cookie(AUTH_COOKIE, token, httponly=True, secure=settings.ENVIRONMENT == "production", samesite="strict", max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60)
     return {"access_token": token, "token_type": "bearer", "user_id": user.id}
 
 
 @router.post("/logout")
-def logout(response: Response):
-    response.delete_cookie(AUTH_COOKIE)
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    token = request.cookies.get(AUTH_COOKIE)
+    authorization = request.headers.get("Authorization", "")
+    if authorization.lower().startswith("bearer "):
+        token = authorization[7:]
+    if token:
+        try:
+            payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+            session = db.get(AuthSession, payload.get("jti")) if payload.get("jti") else None
+            if session and session.user_id == payload.get("user_id"):
+                db.delete(session)
+                db.commit()
+        except JWTError:
+            pass
+    response.delete_cookie(AUTH_COOKIE, secure=settings.ENVIRONMENT == "production", httponly=True, samesite="strict")
     return {"status": "signed_out"}
 
 
@@ -142,3 +160,19 @@ def save_wallet(req: WalletRequest, user_id: str = Depends(account_user_id), db:
         db.add(UserCard(user_id=user_id, card_version_id=v.id))
     db.commit()
     return {"card_slugs": sorted(slugs)}
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=72)
+
+@router.delete("/me")
+def delete_account(req: DeleteAccountRequest, response: Response, user_id: str = Depends(account_user_id), db: Session = Depends(get_db)):
+    user = db.get(User, user_id)
+    if not user or not verify_password(req.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid credentials.")
+    for doc in user.uploaded_documents:
+        policy_rag.delete_document(str(doc.id))
+    db.delete(user)
+    db.commit()
+    response.delete_cookie(AUTH_COOKIE, secure=settings.ENVIRONMENT == "production", httponly=True, samesite="strict")
+    return {"deleted": True}

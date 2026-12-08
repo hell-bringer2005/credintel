@@ -127,9 +127,13 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
     # Extract text
     if ext == ".pdf" and not content.startswith(b"%PDF-"):
         raise HTTPException(status_code=415, detail="File is not a PDF.")
+    return await run_in_threadpool(_process_policy, db, owner, filename, ext, content, file.content_type)
+
+
+def _process_policy(db, owner, filename, ext, content, mime_type):
     if db.query(UserUploadedDocument).filter(UserUploadedDocument.user_id == owner, UserUploadedDocument.uploaded_at >= cutoff()).count() >= 10:
         raise HTTPException(status_code=429, detail="Maximum 10 active policies per account or session.")
-    full_text, pages = await run_in_threadpool(_extract_text_from_upload, filename, content)
+    full_text, pages = _extract_text_from_upload(filename, content)
     
     if len(full_text) > 500000:
         raise HTTPException(status_code=413, detail="Extracted text exceeds 500,000 characters.")
@@ -144,7 +148,7 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
         file_name="policy" + ext,
         file_hash=hashlib.sha256(content).hexdigest(),
         storage_path="encrypted-rag-index",
-        mime_type=file.content_type or "application/octet-stream",
+        mime_type=mime_type or "application/octet-stream",
         status="COMPLETED"
     )
     db.add(doc_obj)
@@ -171,25 +175,25 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
 
     # Build a page-aware retrieval index for grounded Q&A.
     try:
-        rag_stats = await run_in_threadpool(policy_rag.index_document, str(doc_obj.id), pages, filename)
+        rag_stats = policy_rag.index_document(str(doc_obj.id), pages, filename)
     except Exception as e:
         raise HTTPException(status_code=422, detail="Policy indexing failed.")
 
+    doc_id = str(doc_obj.id)
     try:
         db.commit()
     except Exception:
         db.rollback()
-        policy_rag.delete_document(str(doc_obj.id))
+        policy_rag.delete_document(doc_id)
         raise
     return {
-        "document_id": doc_obj.id,
+        "document_id": doc_id,
         "file_name": filename,
         "pages_extracted": len(pages),
         "characters_extracted": len(full_text),
         "status": "PROCESSED",
         "fine_print_findings_count": len(findings),
         "findings": findings,
-        "full_text": full_text[:5000],  # Truncate for response
         "rag": rag_stats,
     }
 
@@ -271,6 +275,8 @@ def ask_question(
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
 
+    if not policy_rag.get_stats(str(document_id)).get("indexed"):
+        raise HTTPException(status_code=410, detail="Policy index unavailable. Upload the policy again.")
     retrieved = policy_rag.retrieve(str(document_id), question, top_k=6)
     if not retrieved:
         return {
