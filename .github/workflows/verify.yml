@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install -r requirements.txt
+      - run: pip install -c requirements.lock.txt -r requirements.txt && pip check
       - run: python -m compileall -q apps/api
       - run: python -m pytest apps/api/tests -v
   frontend:
@@ -56,7 +56,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: pip install -r requirements.txt
+      - run: pip install -c requirements.lock.txt -r requirements.txt && pip check
       - run: npm ci && npm run build
         working-directory: apps/web
       - name: Install browser test runner
@@ -75,3 +75,55 @@ jobs:
           done
           python scripts/smoke_test.py
           node apps/web/scripts/browser-smoke.mjs
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t credintel-ci .
+      - name: Verify non-root production image and persisted state
+        shell: bash
+        run: |
+          set -euo pipefail
+          ENV_FILE="$(mktemp)"
+          STATE="$(mktemp)"
+          trap 'docker rm -f credintel-ci >/dev/null 2>&1 || true; docker volume rm credintel-ci-data >/dev/null 2>&1 || true; rm -f "$ENV_FILE" "$STATE"' EXIT
+          chmod 600 "$ENV_FILE"
+          python - "$ENV_FILE" <<'PY'
+          import base64, secrets, sys
+          with open(sys.argv[1], "w") as f:
+              f.write("ENVIRONMENT=production\nPUBLIC_ORIGIN=https://credintel.example\n")
+              f.write("JWT_SECRET_KEY="+secrets.token_urlsafe(48)+"\n")
+              f.write("RAG_ENCRYPTION_KEY="+base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()+"\n")
+          PY
+          docker volume create credintel-ci-data
+          start() {
+            docker run -d --name credintel-ci --env-file "$ENV_FILE" -v credintel-ci-data:/var/lib/credintel -p 127.0.0.1:10000:10000 credintel-ci
+            for attempt in $(seq 1 60); do
+              if curl -fsS http://127.0.0.1:10000/api/v1/health >/dev/null; then return; fi
+              sleep 2
+            done
+            docker logs credintel-ci
+            return 1
+          }
+          start
+          test "$(docker exec credintel-ci id -u)" = "10001"
+          python scripts/container_smoke.py create "$STATE"
+          docker rm -f credintel-ci
+          start
+          python scripts/container_smoke.py verify "$STATE"
+  dependency-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install pip-audit
+      - run: pip-audit --no-deps -r requirements.lock.txt
+      - run: npm ci && npm audit --omit=dev --audit-level=high
+        working-directory: apps/web

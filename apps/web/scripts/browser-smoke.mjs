@@ -27,6 +27,8 @@ try {
   await page.getByPlaceholder('Ask about fees, rewards, lounge rules, exclusions...').fill('rent reward points');
   await page.getByRole('button',{name:'Ask Policy',exact:true}).click();
   await page.getByText('Sources from your PDF',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Delete uploaded policy',exact:true}).click();
+  await page.getByText('Policy Q&A — RAG',{exact:true}).waitFor({state:'hidden'});
   await nav.getByRole('button',{name:'Sign in',exact:true}).click();
   await page.getByRole('button',{name:'Create an account',exact:true}).click();
   await page.getByLabel('Name',{exact:true}).fill('Browser Test');

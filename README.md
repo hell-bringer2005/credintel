@@ -37,7 +37,7 @@ Full-stack AI-powered platform for analyzing Indian credit card policies, discov
 cd apps/api
 python -m venv .venv
 .venv/Scripts/activate  # Windows
-pip install -r ../../requirements.txt
+pip install -c ../../requirements.lock.txt -r ../../requirements.txt
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
@@ -115,6 +115,10 @@ Free hosting caveats: Render free web services can spin down after 15 minutes of
 
 Run `PYTHONPATH=apps/api python -m pytest apps/api/tests -v` from the repository root, and `npm ci && npm run build` in `apps/web`. CI also starts a fresh application and checks HTTP routes and browser interactions.
 
-Policy Q&A currently uses TF-IDF retrieval, with optional Gemini generation and an offline evidence fallback. Guest documents use signed session cookies, account documents use login identity, and RAG index files are encrypted. Do not upload personal financial records: findings in the SQL database are not yet encrypted and production retention, rate limiting and access review are still required. Keep JWT_SECRET_KEY stable across restarts; rotation invalidates sessions and makes older RAG indexes unreadable. Never commit the secret.
+Policy Q&A uses TF-IDF retrieval with optional, explicitly consented Gemini generation and offline citations. Guest and account documents are isolated; policy excerpts and RAG indexes are encrypted; policy access expires by default after 24 hours. Never upload personal records. JWT signing and RAG encryption keys are separate in production. Never commit either.
 
 The imported CardAdvisor catalogue is third-party data, not independently verified bank terms. Unknown forex/APR fields are not assumed to be default rates. Recommendations, reward and portfolio calculations are illustrative base-rate estimates; accelerated categories, exact MCC/transaction rounding, taxes, fee waivers and issuer-specific eligibility require verified terms. ML ranking is a weighted heuristic, not a trained logistic or XGBoost model. RBI monthly data source and schema are documented in data/reference/RBI_DATASET.md; original RBI rows have not been imported.
+
+## Production release candidate
+
+See [the production operations runbook](docs/PRODUCTION_RUNBOOK.md) for deployment, environment keys, backups, privacy and release checks. The optional [persistent Render Blueprint](render.production.yaml) requires a paid plan; the default free service remains ephemeral. This is a single-instance educational release candidate, not an independently verified financial product. Use only after passing release gates and verifying your hosting configuration.

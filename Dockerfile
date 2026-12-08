@@ -11,8 +11,8 @@ FROM python:3.13-slim
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app/apps/api PORT=10000
 RUN groupadd --gid 10001 credintel && useradd --uid 10001 --gid 10001 --no-create-home credintel
-COPY requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements.lock.txt ./
+RUN pip install --no-cache-dir -c requirements.lock.txt -r requirements.txt && pip check
 COPY . .
 COPY --from=web-build /src/apps/web/dist ./apps/web/dist
 RUN mkdir -p /var/lib/credintel/rag /app/data/rag && chown -R 10001:10001 /var/lib/credintel /app/data/rag
