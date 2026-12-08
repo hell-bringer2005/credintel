@@ -2,6 +2,8 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 const browser = await chromium.launch({headless:true});
 const page = await browser.newPage({viewport:{width:390,height:844}});
+page.on('pageerror', e => console.error('Browser error:', e.message));
+page.on('requestfailed', r => console.error('Request failed:', r.url(), r.failure()?.errorText));
 page.on('dialog', async dialog => { console.log('Browser dialog:', dialog.message()); await dialog.dismiss(); });
 try {
   await page.goto('http://127.0.0.1:8000/');
@@ -46,4 +48,8 @@ try {
   await page.getByRole('button',{name:'Sign out',exact:true}).click();
   await nav.getByRole('button',{name:'Sign in',exact:true}).waitFor();
   console.log('PASS browser: mobile navigation, catalogue, calculator, comparison, portfolio, policy RAG, registration, persisted wallet and logout.');
+} catch (err) {
+  console.error('Browser test failure at', page.url());
+  console.error((await page.locator('body').innerText()).slice(0, 2000));
+  throw err;
 } finally { await browser.close(); }
