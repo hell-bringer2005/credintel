@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from app.db.session import get_db
@@ -11,7 +11,7 @@ def health_check(db: Session = Depends(get_db)):
         db.execute(text("SELECT 1"))
         db_status = "healthy"
     except Exception as e:
-        db_status = f"unhealthy: {str(e)}"
+        raise HTTPException(status_code=503, detail="Database unavailable.")
         
     return {
         "status": "ok",

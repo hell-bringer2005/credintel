@@ -35,11 +35,12 @@ class TavilyService:
                 query=query,
                 search_depth=search_depth,
                 max_results=5,
-                include_answer=True
+                include_answer=True,
+                timeout=20
             )
             return response
         except Exception as e:
-            print(f"Tavily API error: {e}")
+            print("Tavily request failed")
             return None
     
     def search_card_offers(self, card_name: str) -> List[Dict[str, Any]]:

@@ -1,14 +1,17 @@
 """Signed guest sessions isolate documents; authenticated callers may use a bearer token."""
 import uuid
 from datetime import datetime, timedelta, timezone
-from fastapi import Request, Response, HTTPException
+from fastapi import Request, Response, HTTPException, Depends
+from sqlalchemy.orm import Session
+from app.db.session import get_db
+from app.models.user import User
 from jose import jwt, JWTError
 from app.core.config import settings
 
 COOKIE = "credintel_policy_session"
 AUTH_COOKIE = "credintel_account_session"
 
-def account_user_id(request: Request) -> str:
+def account_user_id(request: Request, db: Session = Depends(get_db)) -> str:
     authorization = request.headers.get("Authorization")
     token = request.cookies.get(AUTH_COOKIE)
     if authorization:
@@ -24,13 +27,17 @@ def account_user_id(request: Request) -> str:
         payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
         if payload.get("purpose") == "policy_guest":
             raise ValueError()
-        return str(uuid.UUID(payload["user_id"]))
+        user_id = str(uuid.UUID(payload["user_id"]))
+        user = db.get(User, user_id)
+        if not user or user.email.endswith("@guest.invalid"):
+            raise ValueError()
+        return user_id
     except (JWTError, ValueError, KeyError, TypeError):
         raise HTTPException(status_code=401, detail="Invalid or expired access token.")
 
-def policy_owner(request: Request, response: Response) -> str:
+def policy_owner(request: Request, response: Response, db: Session = Depends(get_db)) -> str:
     if request.headers.get("Authorization") or request.cookies.get(AUTH_COOKIE):
-        return account_user_id(request)
+        return account_user_id(request, db)
     token = request.cookies.get(COOKIE)
     if token:
         try:

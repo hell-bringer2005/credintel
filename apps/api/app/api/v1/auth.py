@@ -5,6 +5,7 @@ JWT-based auth with register, login, and token refresh.
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime, timedelta, timezone
@@ -38,15 +39,15 @@ def verify_password(password: str, hashed: str) -> bool:
 
 
 class UserRegister(BaseModel):
-    email: str = Field(..., json_schema_extra={"example": "user@example.com"})
+    email: str = Field(..., min_length=3, max_length=254, json_schema_extra={"example": "user@example.com"})
     password: str = Field(..., min_length=10, max_length=72, json_schema_extra={"example": "securepassword123"})
-    full_name: str = Field(..., json_schema_extra={"example": "John Doe"})
+    full_name: str = Field(..., min_length=1, max_length=100, json_schema_extra={"example": "John Doe"})
     monthly_income_inr: Optional[float] = Field(None, json_schema_extra={"example": 100000})
 
 
 class UserLogin(BaseModel):
     email: str = Field(..., json_schema_extra={"example": "user@example.com"})
-    password: str = Field(..., json_schema_extra={"example": "securepassword123"})
+    password: str = Field(..., min_length=1, max_length=72, json_schema_extra={"example": "securepassword123"})
 
 
 class TokenResponse(BaseModel):
@@ -79,7 +80,11 @@ def register(req: UserRegister, response: Response, db: Session = Depends(get_db
         monthly_income_inr=req.monthly_income_inr,
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Account already exists.")
     db.refresh(user)
     
     # Generate token

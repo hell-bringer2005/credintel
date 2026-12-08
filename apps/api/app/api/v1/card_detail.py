@@ -110,9 +110,6 @@ def get_card_full_detail(slug: str, db: Session = Depends(get_db)):
     # Get pros/cons: manual data first, then Gemini fallback
     ai_insights = get_card_pros_cons(slug, card_data)
     
-    if not ai_insights and gemini_service.available:
-        # Fallback to Gemini if no manual data
-        ai_insights = gemini_service.generate_pros_cons(card_data)
 
     return {
         "id": card.id,
@@ -139,4 +136,5 @@ def get_card_full_detail(slug: str, db: Session = Depends(get_db)):
         "lounges": lounges,
         "milestones": milestones,
         "ai_insights": ai_insights,
+        "data_notice": "Catalogue snapshot; verify fees and benefits with the issuer.",
     }

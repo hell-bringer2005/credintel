@@ -42,7 +42,7 @@ class GeminiService:
             response = model.generate_content(prompt, request_options={"timeout": 30})
             return response.text
         except Exception as e:
-            print(f"Gemini API error: {e}")
+            print("Gemini request failed")
             return None
     
     def analyze_policy_pdf(self, pdf_text: str, card_name: str = "Unknown Card") -> Dict[str, Any]:
@@ -106,7 +106,7 @@ class GeminiService:
                 json_str = re.sub(r'\s*```$', '', json_str)
             return json.loads(json_str)
         except json.JSONDecodeError:
-            print(f"Failed to parse Gemini response: {response[:200]}")
+            print("Invalid Gemini response format")
             return {}
     
     def generate_pros_cons(self, card_data: Dict[str, Any]) -> Dict[str, List[str]]:

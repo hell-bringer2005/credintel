@@ -239,7 +239,23 @@ CARD_PROS_CONS = {
 }
 
 def get_card_pros_cons(card_slug: str, card_data: dict = None) -> dict:
-    """Get pros/cons for a card — manual data first, then Gemini fallback"""
-    if card_slug in CARD_PROS_CONS:
-        return CARD_PROS_CONS[card_slug]
-    return None
+    """Summarize only catalogue facts; do not serve stale hand-written claims."""
+    d = card_data or {}
+    fees = d.get("fees") or d
+    annual = fees.get("annual_fee")
+    pros, cons = [], []
+    if annual == 0:
+        pros.append("The catalogue lists no annual fee.")
+    elif isinstance(annual, (int, float)):
+        cons.append(f"Catalogue annual fee: INR {annual:,.0f}, before applicable taxes.")
+    forex = fees.get("forex_markup_percent")
+    if isinstance(forex, (int, float)) and forex >= 0:
+        (pros if forex < 2 else cons).append(f"Catalogue forex markup: {forex}%; verify issuer terms.")
+    else:
+        cons.append("Forex markup is unknown.")
+    exclusions = d.get("exclusions") or []
+    if exclusions:
+        cons.append("Recorded exclusions: " + ", ".join(str(x.get("category", "Unknown")) for x in exclusions))
+    if d.get("lounges"):
+        pros.append("Lounge access rules are recorded; check qualifying spend and airports.")
+    return {"pros": pros, "cons": cons, "best_for": "Compare against your actual spending", "not_for": "Unverified eligibility or benefits", "verdict": "Catalogue-based summary; verify current issuer terms.", "source": "catalogue"}
