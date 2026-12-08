@@ -9,7 +9,8 @@ from sqlalchemy.exc import IntegrityError
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime, timedelta, timezone
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
 import bcrypt
 from app.core.config import settings
 from app.db.session import get_db
@@ -117,7 +118,7 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
         token = authorization[7:]
     if token:
         try:
-            payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+            payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"], options={"require": ["exp", "sub", "jti"]})
             session = db.get(AuthSession, payload.get("jti")) if payload.get("jti") else None
             if session and session.user_id == payload.get("user_id"):
                 db.delete(session)

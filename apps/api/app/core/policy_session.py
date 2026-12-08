@@ -5,7 +5,8 @@ from fastapi import Request, Response, HTTPException, Depends
 from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.user import User, AuthSession
-from jose import jwt, JWTError
+import jwt
+from jwt import PyJWTError as JWTError
 from app.core.config import settings
 
 COOKIE = "credintel_policy_session"
@@ -24,7 +25,7 @@ def account_user_id(request: Request, db: Session = Depends(get_db)) -> str:
     if not token:
         raise HTTPException(status_code=401, detail="Login required.")
     try:
-        payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=["HS256"], options={"require": ["exp", "sub"]})
         if payload.get("purpose") == "policy_guest":
             raise ValueError()
         user_id = str(uuid.UUID(payload["user_id"]))
@@ -44,7 +45,7 @@ def policy_owner(request: Request, response: Response, db: Session = Depends(get
     token = request.cookies.get(COOKIE)
     if token:
         try:
-            payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+            payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=["HS256"], options={"require": ["exp", "sub"]})
             if payload.get("purpose") == "policy_guest":
                 return str(uuid.UUID(payload["sub"]))
         except (JWTError, ValueError, KeyError, TypeError):

@@ -51,3 +51,6 @@ if settings.RAG_ENCRYPTION_KEY:
     Fernet(settings.RAG_ENCRYPTION_KEY.encode("ascii"))
 if settings.DAILY_EXPENSIVE_REQUEST_LIMIT < 1 or not 1 <= settings.POLICY_RETENTION_HOURS <= 168:
     raise RuntimeError("Invalid request quota or retention setting.")
+
+if settings.JWT_ALGORITHM != "HS256":
+    raise RuntimeError("Only HS256 is supported.")
