@@ -96,8 +96,8 @@ def get_card_full_detail(slug: str, db: Session = Depends(get_db)):
         "joining_fee": current_version.joining_fee,
         "renewal_fee": current_version.renewal_fee,
         "fee_waiver_threshold": current_version.fee_waiver_spend_threshold,
-        "forex_markup_percent": current_version.forex_markup_percent,
-        "apr_percent": current_version.apr_percent,
+        "forex_markup_percent": current_version.forex_markup_percent if current_version.forex_markup_percent >= 0 else None,
+        "apr_percent": current_version.apr_percent if current_version.apr_percent >= 0 else None,
         "reward_program": rp.program_name if rp else None,
         "reward_currency": rp.currency_name if rp else None,
         "point_value_inr": rp.point_monetary_value_inr if rp else None,
@@ -110,9 +110,6 @@ def get_card_full_detail(slug: str, db: Session = Depends(get_db)):
     # Get pros/cons: manual data first, then Gemini fallback
     ai_insights = get_card_pros_cons(slug, card_data)
     
-    if not ai_insights and gemini_service.available:
-        # Fallback to Gemini if no manual data
-        ai_insights = gemini_service.generate_pros_cons(card_data)
 
     return {
         "id": card.id,
@@ -126,8 +123,8 @@ def get_card_full_detail(slug: str, db: Session = Depends(get_db)):
             "annual_fee": current_version.annual_fee,
             "renewal_fee": current_version.renewal_fee,
             "fee_waiver_threshold": current_version.fee_waiver_spend_threshold,
-            "forex_markup_percent": current_version.forex_markup_percent,
-            "apr_percent": current_version.apr_percent,
+            "forex_markup_percent": current_version.forex_markup_percent if current_version.forex_markup_percent >= 0 else None,
+            "apr_percent": current_version.apr_percent if current_version.apr_percent >= 0 else None,
         },
         "reward_program": {
             "program_name": rp.program_name if rp else None,
@@ -139,4 +136,5 @@ def get_card_full_detail(slug: str, db: Session = Depends(get_db)):
         "lounges": lounges,
         "milestones": milestones,
         "ai_insights": ai_insights,
+        "data_notice": "Catalogue snapshot; verify fees and benefits with the issuer.",
     }

@@ -3,7 +3,8 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.db.session import get_db
 from app.models.card import Card, CardVersion
-from app.models.bank import Bank
+from app.models.bank import Bank, CardNetwork
+from app.services.catalogue_metadata import catalogue_metadata
 
 router = APIRouter()
 
@@ -20,8 +21,11 @@ def list_cards(
     if tier:
         query = query.filter(Card.tier == tier.upper())
     
+    if network:
+        query = query.join(CardNetwork).filter(CardNetwork.code == network.upper())
     cards = query.all()
     results = []
+    metadata = catalogue_metadata()
     for c in cards:
         current_version = next((v for v in c.versions if v.is_current), None)
         results.append({
@@ -33,11 +37,12 @@ def list_cards(
             "network_name": c.network.name if c.network else None,
             "tier": c.tier,
             "target_segment": c.target_segment,
+            "data_source": "third_party_estimate" if c.slug in metadata else "seed_snapshot",
             "current_version": {
                 "version_name": current_version.version_name,
                 "joining_fee": current_version.joining_fee,
                 "annual_fee": current_version.annual_fee,
-                "forex_markup_percent": current_version.forex_markup_percent,
+                "forex_markup_percent": current_version.forex_markup_percent if current_version.forex_markup_percent >= 0 else None,
                 "fee_waiver_threshold": current_version.fee_waiver_spend_threshold,
                 "reward_program_name": current_version.reward_program.program_name if current_version and current_version.reward_program else None
             } if current_version else None
@@ -104,7 +109,7 @@ def get_card_by_slug(slug: str, db: Session = Depends(get_db)):
             "annual_fee": current_version.annual_fee,
             "renewal_fee": current_version.renewal_fee,
             "fee_waiver_threshold": current_version.fee_waiver_spend_threshold,
-            "forex_markup_percent": current_version.forex_markup_percent
+            "forex_markup_percent": current_version.forex_markup_percent if current_version.forex_markup_percent >= 0 else None
         },
         "reward_program": {
             "program_name": rp.program_name if rp else None,

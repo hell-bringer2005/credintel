@@ -15,7 +15,7 @@ def compare_cards(
         raise HTTPException(status_code=400, detail="At least 2 card slugs are required for comparison.")
 
     cards = db.query(Card).filter(Card.slug.in_(slugs)).all()
-    if not cards:
+    if len(cards) != len(set(slugs)) or len(cards) < 2:
         raise HTTPException(status_code=404, detail="No matching cards found.")
 
     comparison_matrix = []
@@ -30,7 +30,7 @@ def compare_cards(
             "tier": c.tier,
             "joining_fee": current_version.joining_fee if current_version else 0,
             "annual_fee": current_version.annual_fee if current_version else 0,
-            "forex_markup_percent": current_version.forex_markup_percent if current_version else 0,
+            "forex_markup_percent": current_version.forex_markup_percent if current_version and current_version.forex_markup_percent >= 0 else None,
             "fee_waiver_threshold": current_version.fee_waiver_spend_threshold if current_version else 0,
             "reward_currency": rp.currency_name if rp else "None",
             "point_value_inr": rp.point_monetary_value_inr if rp else 0,

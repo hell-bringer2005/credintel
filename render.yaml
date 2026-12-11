@@ -1,3 +1,5 @@
+# Free demo: storage is ephemeral. Do not rely on account persistence.
+# For persistent hosting, create a separate Blueprint using render.production.yaml.
 services:
   - type: web
     name: credintel
@@ -7,14 +9,18 @@ services:
     envVars:
       - key: ENVIRONMENT
         value: production
+      - key: PUBLIC_ORIGIN
+        value: https://credintel.onrender.com
       - key: GEMINI_API_KEY
         sync: false
       - key: TAVILY_API_KEY
         sync: false
-      - key: NUTRIENT_API_KEY
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: RAG_ENCRYPTION_KEY
         sync: false
       - key: DATABASE_URL
-        value: sqlite:///./credit_card_local.db
-      - key: JWT_SECRET_KEY
-        sync: false
+        value: sqlite:////var/lib/credintel/credit_cards.db
+      - key: RAG_DATA_DIR
+        value: /var/lib/credintel/rag
     healthCheckPath: /api/v1/health

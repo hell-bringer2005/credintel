@@ -8,14 +8,19 @@ import io
 import re
 import uuid
 import hashlib
+import zipfile
+from starlette.concurrency import run_in_threadpool
+from app.core.privacy import encrypt_text, decrypt_text
+from app.services.policy_retention import cutoff
+from app.core.config import settings
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Body
 from sqlalchemy.orm import Session
 from typing import List, Dict, Any, Optional
 from app.db.session import get_db
-from app.models.user import UserUploadedDocument, FinePrintFinding
+from app.models.user import UserUploadedDocument, FinePrintFinding, User
+from app.core.policy_session import policy_owner
 from app.services.gemini import gemini_service
 from app.services.nutrient_pdf import nutrient_service
-from app.services.tavily import tavily_service
 from app.services.policy_rag import policy_rag
 
 router = APIRouter()
@@ -50,28 +55,46 @@ def _extract_text_from_upload(filename: str, content: bytes) -> tuple[str, List[
 def _extract_pages_from_pdf(content: bytes) -> List[Dict[str, Any]]:
     """Extract per-page text from PDF"""
     try:
-        import fitz
-        doc = fitz.open(stream=content, filetype="pdf")
+        import pymupdf
+        doc = pymupdf.open(stream=content, filetype="pdf")
+        if len(doc) > 100 or doc.needs_pass:
+            doc.close()
+            raise HTTPException(status_code=422, detail="Use an unlocked PDF of at most 100 pages.")
         pages = []
+        total_chars = 0
         for page_num in range(len(doc)):
             page = doc[page_num]
             text = page.get_text("text")
+            total_chars += len(text)
+            if total_chars > 500000:
+                doc.close()
+                raise HTTPException(status_code=413, detail="Extracted text too large.")
             pages.append({"page_number": page_num + 1, "text": text})
         doc.close()
         return pages if pages else [{"page_number": 1, "text": ""}]
-    except Exception as e:
-        raise HTTPException(status_code=422, detail=f"PDF parsing failed: {str(e)}")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=422, detail="PDF could not be parsed.")
 
 
 def _extract_pages_from_docx(content: bytes) -> List[Dict[str, Any]]:
     """Extract text from DOCX"""
     try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            entries = archive.infolist()
+            if len(entries) > 1000 or sum(e.file_size for e in entries) > 30 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="Expanded DOCX is too large.")
+            if "word/document.xml" not in archive.namelist():
+                raise HTTPException(status_code=422, detail="Invalid DOCX.")
         from docx import Document
         doc = Document(io.BytesIO(content))
         full_text = "\n".join(para.text for para in doc.paragraphs)
         return [{"page_number": 1, "text": full_text}]
-    except Exception as e:
-        raise HTTPException(status_code=422, detail=f"DOCX parsing failed: {str(e)}")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=422, detail="DOCX could not be parsed.")
 
 
 def _is_raw_pdf_binary(text: str) -> bool:
@@ -81,70 +104,12 @@ def _is_raw_pdf_binary(text: str) -> bool:
     return binary_count >= 2
 
 
-def _clean_raw_pdf_text(text: str) -> str:
-    """
-    Attempt to extract readable text from raw PDF binary paste.
-    PDFs contain text between 'BT' and 'ET' blocks or in streams.
-    """
-    # Try to extract readable text fragments
-    readable_parts = []
-    
-    # Extract text in parentheses (common in PDF text objects)
-    paren_texts = re.findall(r'\(([^)]+)\)', text)
-    for t in paren_texts:
-        if len(t) > 2 and t.isprintable() and not t.startswith('\\'):
-            readable_parts.append(t.decode('latin-1') if isinstance(t, bytes) else t)
-    
-    # Try to extract stream content
-    stream_pattern = rb'stream\s*(.*?)\s*endstream'
-    streams = re.findall(stream_pattern, text.encode('latin-1'), re.DOTALL)
-    for stream in streams:
-        try:
-            # Try zlib decompression
-            import zlib
-            decompressed = zlib.decompress(stream)
-            # Extract text from decompressed stream
-            text_fragments = re.findall(rb'[\x20-\x7E]{4,}', decompressed)
-            for frag in text_fragments:
-                readable_parts.append(frag.decode('ascii'))
-        except:
-            pass
-    
-    if readable_parts:
-        return "\n".join(readable_parts[:100])  # Limit to avoid spam
-    
-    return ""
-
-
-def _extract_text_from_pasted_content(content: str) -> str:
-    """
-    Handle pasted content that might be:
-    1. Plain text (MITC, T&C copy-paste) - use as-is
-    2. Raw PDF binary (%PDF-1.5...) - extract readable parts
-    3. Hex-encoded PDF - decode first
-    """
-    if not content:
-        return ""
-    
-    # Check for raw PDF binary
-    if _is_raw_pdf_binary(content):
-        cleaned = _clean_raw_pdf_text(content)
-        if cleaned:
-            return cleaned
-        else:
-            # Return a helpful message
-            return "[Raw PDF detected - please use the Upload PDF button for proper text extraction]"
-    
-    # Regular text
-    return content
-
-
 @router.post("/upload", summary="Upload Credit Card Policy Document")
-async def upload_policy_document(file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def upload_policy_document(file: UploadFile = File(...), db: Session = Depends(get_db), owner: str = Depends(policy_owner)):
     """
     Accepts a credit card policy document in PDF, DOCX, or TXT format.
     """
-    filename = file.filename or "document"
+    filename = os.path.basename((file.filename or "document").replace("\\", "/"))[:255]
     ext = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
 
     if ext not in ALLOWED_EXTENSIONS:
@@ -153,20 +118,37 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
             detail=f"Unsupported file type '{ext}'. Accepted: .pdf, .docx, .txt"
         )
 
-    content = await file.read()
+    content = await file.read(10 * 1024 * 1024 + 1)
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Maximum upload size is 10 MB.")
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
     # Extract text
+    if ext == ".pdf" and not content.startswith(b"%PDF-"):
+        raise HTTPException(status_code=415, detail="File is not a PDF.")
+    return await run_in_threadpool(_process_policy, db, owner, filename, ext, content, file.content_type)
+
+
+def _process_policy(db, owner, filename, ext, content, mime_type):
+    if db.query(UserUploadedDocument).filter(UserUploadedDocument.user_id == owner, UserUploadedDocument.uploaded_at >= cutoff()).count() >= 10:
+        raise HTTPException(status_code=429, detail="Maximum 10 active policies per account or session.")
     full_text, pages = _extract_text_from_upload(filename, content)
     
+    if len(full_text) > 500000:
+        raise HTTPException(status_code=413, detail="Extracted text exceeds 500,000 characters.")
+    if not full_text.strip():
+        raise HTTPException(status_code=422, detail="No readable text; scanned PDFs require OCR.")
+    if db.get(User, owner) is None:
+        db.add(User(id=owner, email=f"{owner}@guest.invalid", full_name="Guest session", password_hash="!"))
+        db.flush()
     # Store in DB
     doc_obj = UserUploadedDocument(
-        user_id="default_user_sandbox",
-        file_name=filename,
-        file_hash=str(hash(content)),
-        storage_path=f"/sandbox/uploads/{filename}",
-        mime_type=file.content_type or "application/octet-stream",
+        user_id=owner,
+        file_name="policy" + ext,
+        file_hash=hashlib.sha256(content).hexdigest(),
+        storage_path="encrypted-rag-index",
+        mime_type=mime_type or "application/octet-stream",
         status="COMPLETED"
     )
     db.add(doc_obj)
@@ -187,27 +169,31 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
             amount_or_rate=f["amount_or_rate"],
             page_number=f["page_number"],
             section_title=f["section_title"],
-            excerpt_text=f["excerpt_text"]
+            excerpt_text=encrypt_text(f["excerpt_text"])
         )
         db.add(ff)
-
-    db.commit()
 
     # Build a page-aware retrieval index for grounded Q&A.
     try:
         rag_stats = policy_rag.index_document(str(doc_obj.id), pages, filename)
     except Exception as e:
-        raise HTTPException(status_code=422, detail=f"Policy indexing failed: {e}")
+        raise HTTPException(status_code=422, detail="Policy indexing failed.")
 
+    doc_id = str(doc_obj.id)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        policy_rag.delete_document(doc_id)
+        raise
     return {
-        "document_id": doc_obj.id,
+        "document_id": doc_id,
         "file_name": filename,
         "pages_extracted": len(pages),
         "characters_extracted": len(full_text),
         "status": "PROCESSED",
         "fine_print_findings_count": len(findings),
         "findings": findings,
-        "full_text": full_text[:5000],  # Truncate for response
         "rag": rag_stats,
     }
 
@@ -215,22 +201,26 @@ async def upload_policy_document(file: UploadFile = File(...), db: Session = Dep
 @router.post("/analyze-with-gemini", summary="Analyze policy with Gemini AI")
 async def analyze_with_gemini(
     document_id: str = Body(...),
-    card_name: str = Body(default="Unknown Card"),
-    db: Session = Depends(get_db)
+    card_name: str = Body(default="Unknown Card", max_length=150),
+    cloud_ai: bool = Body(default=False),
+    db: Session = Depends(get_db),
+    owner: str = Depends(policy_owner),
 ):
     """
     Analyze uploaded document with Gemini AI.
     """
-    doc = db.query(UserUploadedDocument).filter_by(id=document_id).first()
+    doc = db.query(UserUploadedDocument).filter_by(id=document_id, user_id=owner).filter(UserUploadedDocument.uploaded_at >= cutoff()).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
 
+    if not cloud_ai:
+        raise HTTPException(status_code=400, detail="Explicit cloud AI consent required.")
     if not gemini_service.available:
         raise HTTPException(status_code=503, detail="Gemini API not configured.")
 
     findings = db.query(FinePrintFinding).filter_by(document_id=doc.id).all()
     
-    # Build context from findings
+    # Build context from indexed source passages, with findings as fallback
     context_parts = []
     for f in findings:
         part = f"[{f.severity}] {f.title}\n"
@@ -239,18 +229,12 @@ async def analyze_with_gemini(
         if f.amount_or_rate:
             part += f"Amount/Rate: {f.amount_or_rate}\n"
         if f.excerpt_text:
-            part += f"Exact Text: {f.excerpt_text}\n"
+            part += f"Exact Text: {decrypt_text(f.excerpt_text) or 'Unavailable'}\n"
         context_parts.append(part)
     
-    full_context = "\n\n".join(context_parts)
+    full_context = policy_rag.get_document_text(str(doc.id)) or "\n\n".join(context_parts)
 
-    analysis = gemini_service.analyze_policy_pdf(full_context, card_name)
-
-    # Enrich with Tavily data if available
-    if tavily_service.available and card_name != "Unknown Card":
-        tavily_data = tavily_service.search_card_info(card_name)
-        if tavily_data.get("answer"):
-            analysis["tavily_summary"] = tavily_data["answer"]
+    analysis = await run_in_threadpool(gemini_service.analyze_policy_pdf, full_context, card_name)
 
     return {
         "document_id": document_id,
@@ -281,14 +265,18 @@ def generate_pros_cons(card_data: Dict[str, Any] = Body(...)):
 @router.post("/ask", summary="Ask a question about uploaded policy")
 def ask_question(
     document_id: str = Body(...),
-    question: str = Body(...),
-    db: Session = Depends(get_db)
+    question: str = Body(..., min_length=3, max_length=2000),
+    cloud_ai: bool = Body(default=False),
+    db: Session = Depends(get_db),
+    owner: str = Depends(policy_owner),
 ):
     """Grounded Q&A"""
-    doc = db.query(UserUploadedDocument).filter_by(id=document_id).first()
+    doc = db.query(UserUploadedDocument).filter_by(id=document_id, user_id=owner).filter(UserUploadedDocument.uploaded_at >= cutoff()).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
 
+    if not policy_rag.get_stats(str(document_id)).get("indexed"):
+        raise HTTPException(status_code=410, detail="Policy index unavailable. Upload the policy again.")
     retrieved = policy_rag.retrieve(str(document_id), question, top_k=6)
     if not retrieved:
         return {
@@ -305,12 +293,12 @@ def ask_question(
         )
     context = "\n\n---\n\n".join(context_parts)
 
-    if gemini_service.available:
-        result = gemini_service.answer_question(question, context)
-    else:
+    result = gemini_service.answer_question(question, context) if cloud_ai and gemini_service.available else {}
+    if not result.get("answer") or result.get("confidence") == 0:
         result = {
-            "answer": "Gemini is not configured, so here are the most relevant passages from your uploaded policy.",
-            "confidence": round(max((x["relevance"] for x in retrieved), default=0.0), 2),
+            "answer": "Here are the most relevant passages from your policy. AI generation is unavailable or not enabled for this request.",
+            "confidence": None,
+            "answer_mode": "retrieval_only",
         }
     result["citations"] = [
         {
@@ -327,16 +315,16 @@ def ask_question(
 
 
 @router.get("/{document_id}/rag-status", summary="Get policy RAG status")
-def rag_status(document_id: str, db: Session = Depends(get_db)):
-    doc = db.query(UserUploadedDocument).filter_by(id=document_id).first()
+def rag_status(document_id: str, db: Session = Depends(get_db), owner: str = Depends(policy_owner)):
+    doc = db.query(UserUploadedDocument).filter_by(id=document_id, user_id=owner).filter(UserUploadedDocument.uploaded_at >= cutoff()).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
     return {"document_id": document_id, **policy_rag.get_stats(str(document_id))}
 
 
 @router.get("/{document_id}/findings", summary="Get findings")
-def get_findings(document_id: str, db: Session = Depends(get_db)):
-    doc = db.query(UserUploadedDocument).filter_by(id=document_id).first()
+def get_findings(document_id: str, db: Session = Depends(get_db), owner: str = Depends(policy_owner)):
+    doc = db.query(UserUploadedDocument).filter_by(id=document_id, user_id=owner).filter(UserUploadedDocument.uploaded_at >= cutoff()).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
 
@@ -354,6 +342,7 @@ def get_findings(document_id: str, db: Session = Depends(get_db)):
                 "explanation": f.explanation,
                 "amount_or_rate": f.amount_or_rate,
                 "page_number": f.page_number,
+                "excerpt_text": decrypt_text(f.excerpt_text),
             }
             for f in findings
         ]
@@ -362,37 +351,41 @@ def get_findings(document_id: str, db: Session = Depends(get_db)):
 
 @router.post("/analyze-text", summary="Analyze pasted text (handles raw PDF)")
 async def analyze_text_directly(
-    text: str = Body(..., min_length=10),
-    card_name: str = Body(default="Unknown Card"),
+    text: str = Body(..., min_length=10, max_length=200000),
+    card_name: str = Body(default="Unknown Card", max_length=150),
+    cloud_ai: bool = Body(default=False),
+    db: Session = Depends(get_db),
+    owner: str = Depends(policy_owner),
 ):
     """
     Analyze pasted text directly. Handles:
     - Plain text (MITC, T&C paragraphs)
     - Raw PDF binary paste (extracts readable parts)
     """
-    if not gemini_service.available:
-        raise HTTPException(status_code=503, detail="Gemini API not configured.")
-    
-    # Clean the text (handle raw PDF paste)
-    cleaned_text = _extract_text_from_pasted_content(text)
-    
-    if not cleaned_text:
-        raise HTTPException(status_code=400, detail="Could not extract readable text. Please paste plain text.")
-    
-    # Check if it's the "raw PDF detected" message
-    if cleaned_text.startswith("[Raw PDF detected"):
-        raise HTTPException(
-            status_code=422,
-            detail="Raw PDF binary detected. Please use 'Upload PDF' button or paste readable text only."
-        )
-    
-    # Analyze with Gemini
-    analysis = gemini_service.analyze_policy_pdf(cleaned_text, card_name)
-    pros_cons = gemini_service.generate_pros_cons({"name": card_name, "raw_text": cleaned_text[:5000]})
-    
-    return {
-        "gemini_analysis": analysis,
-        "pros_cons": pros_cons,
-        "text_length": len(cleaned_text),
-        "was_cleaned": cleaned_text != text,
-    }
+    cleaned_text = text.strip()
+    if _is_raw_pdf_binary(cleaned_text):
+        raise HTTPException(status_code=422, detail="Upload the original PDF instead.")
+    if not cleaned_text or len(cleaned_text) > 200000:
+        raise HTTPException(status_code=422, detail="Paste readable text of at most 200,000 characters.")
+    from starlette.datastructures import UploadFile as StarletteUploadFile
+    upload = StarletteUploadFile(file=io.BytesIO(cleaned_text.encode("utf-8")), filename="pasted-policy.txt")
+    result = await upload_policy_document(file=upload, db=db, owner=owner)
+    result["text_length"] = len(cleaned_text)
+    result["gemini_analysis"] = await run_in_threadpool(gemini_service.analyze_policy_pdf, cleaned_text, card_name) if cloud_ai and gemini_service.available else None
+    return result
+
+
+@router.delete("/{document_id}", summary="Delete owned policy and retrieval index")
+def delete_policy(document_id: str, db: Session = Depends(get_db), owner: str = Depends(policy_owner)):
+    doc = db.query(UserUploadedDocument).filter_by(id=document_id, user_id=owner).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    policy_rag.delete_document(str(doc.id))
+    db.delete(doc)
+    db.commit()
+    return {"deleted": True}
+
+@router.get("/", summary="List active policies in this account or guest session")
+def list_policies(db: Session = Depends(get_db), owner: str = Depends(policy_owner)):
+    rows = db.query(UserUploadedDocument).filter(UserUploadedDocument.user_id == owner, UserUploadedDocument.uploaded_at >= cutoff()).order_by(UserUploadedDocument.uploaded_at.desc()).limit(10).all()
+    return {"documents": [{"document_id": r.id, "file_name": policy_rag.get_stats(str(r.id)).get("file_name", r.file_name), "uploaded_at": r.uploaded_at.isoformat()} for r in rows], "retention_hours": settings.POLICY_RETENTION_HOURS}

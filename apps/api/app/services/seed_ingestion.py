@@ -104,6 +104,14 @@ class SeedIngestionService:
 
             for v in c.get("versions", []):
                 ver_obj = session.query(CardVersion).filter_by(card_id=card_obj.id, version_name=v["version_name"]).first()
+                if ver_obj:
+                    # Existing seed snapshots are not independently re-verified in this release.
+                    if ver_obj.reward_program:
+                        for rule in ver_obj.reward_program.rules:
+                            if rule.source and rule.source.source_type == "OFFICIAL_DOCUMENT":
+                                rule.source.verification_status = "UNVERIFIED"
+                                rule.source.confidence_score = 0.0
+                    continue
                 if not ver_obj:
                     ver_obj = CardVersion(
                         card_id=card_obj.id,
@@ -130,8 +138,8 @@ class SeedIngestionService:
                         name=source_data["name"],
                         url=source_data.get("url"),
                         source_type=source_data.get("source_type", "OFFICIAL_DOCUMENT"),
-                        verification_status=source_data.get("verification_status", "HUMAN_VERIFIED"),
-                        confidence_score=source_data.get("confidence_score", 1.0),
+                        verification_status="UNVERIFIED",
+                        confidence_score=0.0,
                     )
                     session.add(source_obj)
                     session.flush()

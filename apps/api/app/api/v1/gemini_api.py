@@ -23,8 +23,9 @@ class GeminiRewardExplain(BaseModel):
 
 
 class GeminiPolicyRequest(BaseModel):
-    text: str
-    card_name: str = "Unknown Card"
+    text: str = Field(min_length=10, max_length=200000)
+    card_name: str = Field(default="Unknown Card", max_length=150)
+    cloud_ai: bool = False
 
 
 @router.post("/search-card", summary="Search for card info using Gemini AI")
@@ -64,6 +65,8 @@ def analyze_policy_text(req: GeminiPolicyRequest):
     if not gemini_service.available:
         raise HTTPException(status_code=503, detail="Gemini API not configured.")
     
+    if not req.cloud_ai:
+        raise HTTPException(status_code=400, detail="Explicit cloud AI consent required.")
     result = gemini_service.extract_policy_from_text(req.text)
     return result
 

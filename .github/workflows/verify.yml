@@ -1,0 +1,130 @@
+name: CredIntel verification
+on:
+  push:
+    branches: [credintel-stabilization-rag]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      TESTING: "true"
+      PYTHONPATH: apps/api
+      DATABASE_URL: "sqlite:///./ci-test.db"
+      RAG_DATA_DIR: /tmp/credintel-ci-rag
+      GEMINI_API_KEY: ""
+      TAVILY_API_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -c requirements.lock.txt -r requirements.txt && pip check
+      - run: python -m compileall -q apps/api
+      - run: python -m pytest apps/api/tests -v
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run build
+  full-stack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONPATH: apps/api
+      DATABASE_URL: "sqlite:///./smoke.db"
+      RAG_DATA_DIR: /tmp/credintel-smoke-rag
+      GEMINI_API_KEY: ""
+      TAVILY_API_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -c requirements.lock.txt -r requirements.txt && pip check
+      - run: npm ci && npm run build
+        working-directory: apps/web
+      - name: Install browser test runner
+        working-directory: apps/web
+        run: |
+          npm install --no-save --package-lock=false playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - name: Start application and check integrated HTTP endpoints
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/credintel-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; cat /tmp/credintel-server.log' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/api/v1/health > /dev/null; then break; fi
+            sleep 1
+          done
+          python scripts/smoke_test.py
+          node apps/web/scripts/browser-smoke.mjs
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t credintel-ci .
+      - name: Verify non-root production image and persisted state
+        shell: bash
+        run: |
+          set -euo pipefail
+          ENV_FILE="$(mktemp)"
+          STATE="$(mktemp)"
+          trap 'docker rm -f credintel-ci >/dev/null 2>&1 || true; docker volume rm credintel-ci-data >/dev/null 2>&1 || true; rm -f "$ENV_FILE" "$STATE"' EXIT
+          chmod 600 "$ENV_FILE"
+          python - "$ENV_FILE" <<'PY'
+          import base64, secrets, sys
+          with open(sys.argv[1], "w") as f:
+              f.write("ENVIRONMENT=production\nPUBLIC_ORIGIN=https://credintel.example\n")
+              f.write("JWT_SECRET_KEY="+secrets.token_urlsafe(48)+"\n")
+              f.write("RAG_ENCRYPTION_KEY="+base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()+"\n")
+          PY
+          docker volume create credintel-ci-data
+          start() {
+            docker run -d --name credintel-ci --env-file "$ENV_FILE" -v credintel-ci-data:/var/lib/credintel -p 127.0.0.1:10000:10000 credintel-ci
+            for attempt in $(seq 1 60); do
+              if curl -fsS http://127.0.0.1:10000/api/v1/health >/dev/null; then return; fi
+              sleep 2
+            done
+            docker logs credintel-ci
+            return 1
+          }
+          start
+          test "$(docker exec credintel-ci id -u)" = "10001"
+          python scripts/container_smoke.py create "$STATE"
+          docker rm -f credintel-ci
+          start
+          python scripts/container_smoke.py verify "$STATE"
+  dependency-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install pip-audit
+      - run: pip-audit --no-deps -r requirements.lock.txt
+      - run: npm ci && npm audit --omit=dev --audit-level=high
+        if: always()
+        working-directory: apps/web

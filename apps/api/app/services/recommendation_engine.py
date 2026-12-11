@@ -7,6 +7,8 @@ Provides explicit WHY THIS CARD, DOWNSIDES, CONDITIONS, and INCREMENTAL VALUE ex
 from typing import Dict, List, Any
 from sqlalchemy.orm import Session
 from app.models.card import Card, CardVersion
+from app.services.reward_math import estimate, normalize_spending, NOTICE
+from app.services.catalogue_metadata import catalogue_metadata
 
 
 class RecommendationEngine:
@@ -24,6 +26,7 @@ class RecommendationEngine:
         existing_card_slugs = existing_card_slugs or []
         cards = self.session.query(Card).filter(Card.is_active == True).all()
 
+        monthly_spending = normalize_spending(monthly_spending)
         total_monthly_spend = sum(monthly_spending.values())
         annual_spend = total_monthly_spend * 12
 
@@ -36,45 +39,30 @@ class RecommendationEngine:
             if not v or not v.reward_program:
                 continue
 
-            # Fee Tolerance Filter Check
-            if v.annual_fee > annual_fee_tolerance_inr * 1.5 and annual_spend < (v.fee_waiver_spend_threshold or 9999999):
+            meta = catalogue_metadata().get(card.slug, {})
+            salary = meta.get("minSalaryRs")
+            if salary and monthly_income_inr < float(salary):
                 continue
-
+            if v.annual_fee > annual_fee_tolerance_inr:
+                continue
             rp = v.reward_program
-            rules = {r.category: r for r in rp.rules}
             exclusions = {ex.category_name.upper() for ex in v.reward_exclusions}
-
-            monthly_points = 0.0
-            for cat, amount in monthly_spending.items():
-                cat_upper = cat.upper()
-                if cat_upper in exclusions:
-                    continue
-                rule = rules.get(cat_upper) or rules.get("GENERAL")
-                rate = rule.point_rate_percent if rule else 1.0
-                pts = (amount * rate) / 100.0
-                if rule and rule.cap_points:
-                    pts = min(pts, rule.cap_points)
-                monthly_points += pts
-
-            annual_reward_val = (monthly_points * 12) * rp.point_monetary_value_inr
-            fee_waived = v.fee_waiver_spend_threshold and annual_spend >= v.fee_waiver_spend_threshold
-            effective_fee = 0.0 if fee_waived else v.annual_fee
-
-            # Add milestone bonus value
-            milestone_val = sum(m.voucher_value_inr for m in v.milestones if annual_spend >= m.spend_threshold_inr)
-
-            net_annual_val = annual_reward_val + milestone_val - effective_fee
-
+            e = estimate(v, monthly_spending)
+            annual_reward_val = e["annual_reward"]
+            effective_fee = e["effective_fee"]
+            fee_waived = False
+            milestone_val = 0.0
+            net_annual_val = e["net"]
             # Construct explanations
             why = []
-            if travel_frequency in {"HIGH", "MODERATE"} and card.tier in {"ULTRA_PREMIUM", "PREMIUM"}:
-                why.append(f"High travel reward rate ({next((r.point_rate_percent for r in rp.rules if r.category == 'TRAVEL'), 3.3)}%) & airport lounge access.")
+            if travel_frequency in {"HIGH", "MODERATE"} and v.lounge_access_rules:
+                why.append("Lounge access rules are available; verify qualifying spend.")
             if fee_waived:
                 why.append(f"100% Annual fee waived as your projected spend (INR {annual_spend:,.0f}) exceeds threshold.")
             if milestone_val > 0:
                 why.append(f"Earns INR {milestone_val:,.0f} in additional milestone vouchers based on your annual spending profile.")
             if not why:
-                why.append("Solid overall reward rate across your top spending categories.")
+                why.append("Ranked by estimated base rewards less annual fee.")
 
             downsides = []
             if exclusions:
@@ -94,6 +82,8 @@ class RecommendationEngine:
                 "effective_annual_fee_inr": round(effective_fee, 2),
                 "expected_net_annual_value_inr": round(net_annual_val, 2),
                 "why_this_card": why,
+                "eligibility_status": "income_threshold_met" if salary else "income_threshold_unknown",
+                "estimate_notice": NOTICE,
                 "important_conditions": [
                     f"Joining Fee: INR {v.joining_fee:,.0f}",
                     f"Annual Fee Waiver Threshold: INR {v.fee_waiver_spend_threshold:,.0f}" if v.fee_waiver_spend_threshold else "No annual fee waiver threshold"

@@ -1,10 +1,14 @@
 import os
+import logging
+import asyncio
+from contextlib import suppress
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from app.core.config import settings
+from app.core.guard import RequestGuard
 from app.db.session import engine
 from app.db.base import Base
 from app.db.session import SessionLocal
@@ -34,11 +38,17 @@ def _do_seed():
             csv_counts = csv_loader.ingest_csv(db)
             print(f"CardAdvisor CSV Ingestion Complete: {csv_counts}")
         except FileNotFoundError:
+            if settings.ENVIRONMENT == "production":
+                raise
             print("CardAdvisor CSV not found — skipping CSV ingestion (place at data/reference/cardadvisor-india-credit-cards.csv)")
         except Exception as e:
-            print(f"CardAdvisor CSV Ingestion warning: {e}")
+            if settings.ENVIRONMENT == "production":
+                raise
+            print("CardAdvisor CSV ingestion failed")
     except Exception as e:
-        print(f"Startup Seed Ingestion warning: {e}")
+        if settings.ENVIRONMENT == "production":
+            raise
+        print("Startup seed ingestion failed")
     finally:
         db.close()
 
@@ -46,7 +56,26 @@ def _do_seed():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _do_seed()
-    yield
+    from app.services.policy_retention import purge_expired
+    if os.getenv('TESTING') != 'true':
+        await asyncio.to_thread(purge_expired)
+        async def retention_loop():
+            while True:
+                await asyncio.sleep(3600)
+                try:
+                    await asyncio.to_thread(purge_expired)
+                except Exception:
+                    logging.getLogger(__name__).exception('Policy retention cleanup failed')
+        task = asyncio.create_task(retention_loop())
+    else:
+        task = None
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 # Create tables if not exist
@@ -56,17 +85,21 @@ app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     openapi_url=f"{settings.API_V1_STR}/openapi.json",
-    lifespan=lifespan
+    lifespan=lifespan,
+    docs_url=None if settings.ENVIRONMENT == "production" else "/docs",
+    redoc_url=None if settings.ENVIRONMENT == "production" else "/redoc"
 )
 
 # Set CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[settings.PUBLIC_ORIGIN] if settings.ENVIRONMENT == "production" else ["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.add_middleware(RequestGuard)
 
 # Include Routers
 app.include_router(health.router, prefix=settings.API_V1_STR, tags=["Health"])
@@ -108,8 +141,8 @@ def root():
 def spa_fallback(path: str):
     # Keep API routes above this catch-all; serve React routes from the same origin.
     if path.startswith("api/") or path.startswith("assets/"):
-        return {"detail": "Not Found"}
+        raise HTTPException(status_code=404, detail="Not Found")
     web_index = os.path.join(WEB_DIST, "index.html")
     if os.path.exists(web_index):
         return FileResponse(web_index)
-    return {"detail": "Not Found"}
+    raise HTTPException(status_code=404, detail="Not Found")

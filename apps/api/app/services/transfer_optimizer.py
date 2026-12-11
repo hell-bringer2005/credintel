@@ -24,6 +24,8 @@ class TransferOptimizerService:
             ver = rp.card_version if rp else None
             card = ver.card if ver else None
 
+            if not p.ratio_source or p.ratio_source < 0 or p.ratio_dest <= 0:
+                continue
             # Calculate valuation: e.g., KrisFlyer mile ~ Rs 0.90, Accor point ~ Rs 1.80
             est_mile_value_inr = 0.90 if p.partner_type == "AIRLINE" else 1.80
             effective_inr_per_card_point = (p.ratio_dest / p.ratio_source) * est_mile_value_inr
@@ -35,12 +37,14 @@ class TransferOptimizerService:
                 "transfer_partner": p.partner_name,
                 "partner_type": p.partner_type,
                 "transfer_ratio": f"{p.ratio_source:g} : {p.ratio_dest:g}",
+                "ratio_source": p.ratio_source,
+                "ratio_dest": p.ratio_dest,
                 "min_transfer_points": p.min_transfer_points,
                 "est_partner_point_val_inr": est_mile_value_inr,
                 "effective_inr_per_card_point": round(effective_inr_per_card_point, 2),
                 "provenance": {
-                    "source_name": p.source.name if p.source else "Official Bank Transfer Policy",
-                    "verification_status": p.source.verification_status if p.source else "HUMAN_VERIFIED"
+                    "source_name": p.source.name if p.source else "Unknown source",
+                    "verification_status": p.source.verification_status if p.source else "UNVERIFIED"
                 }
             })
 
@@ -52,7 +56,13 @@ class TransferOptimizerService:
         if not matrix:
             return {"error": "No transfer partner data configured."}
 
-        top_deals = sorted(matrix, key=lambda x: x["effective_inr_per_card_point"], reverse=True)
+        eligible = []
+        for row in matrix:
+            if card_points < (row["min_transfer_points"] or 0):
+                continue
+            converted = int(card_points / row["ratio_source"] * row["ratio_dest"])
+            eligible.append({**row, "converted_partner_points": converted, "estimated_value_inr": round(converted * row["est_partner_point_val_inr"], 2)})
+        top_deals = sorted(eligible, key=lambda x: x["estimated_value_inr"], reverse=True)
         return {
             "input_card_points": card_points,
             "top_value_redemption_options": top_deals[:5]

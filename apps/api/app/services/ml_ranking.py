@@ -12,6 +12,8 @@ from typing import Dict, List, Any, Optional
 from datetime import datetime
 from sqlalchemy.orm import Session
 from app.models.card import Card, CardVersion
+from app.services.reward_math import estimate, normalize_spending, NOTICE
+from app.services.catalogue_metadata import catalogue_metadata
 
 
 class MLRankingService:
@@ -43,6 +45,7 @@ class MLRankingService:
         existing_card_slugs = existing_card_slugs or []
         cards = self.session.query(Card).filter(Card.is_active == True).all()
 
+        monthly_spending = normalize_spending(monthly_spending)
         total_monthly_spend = sum(monthly_spending.values())
         annual_spend = total_monthly_spend * 12
 
@@ -60,25 +63,15 @@ class MLRankingService:
             rules = {r.category: r for r in rp.rules}
             exclusions = {ex.category_name.upper() for ex in v.reward_exclusions}
 
-            # Calculate monthly points
-            monthly_points = 0.0
-            for cat, amount in monthly_spending.items():
-                cat_upper = cat.upper()
-                if cat_upper in exclusions:
-                    continue
-                rule = rules.get(cat_upper) or rules.get("GENERAL")
-                rate = rule.point_rate_percent if rule else 1.0
-                pts = (amount * rate) / 100.0
-                if rule and rule.cap_points:
-                    pts = min(pts, rule.cap_points)
-                monthly_points += pts
-
-            annual_reward_val = (monthly_points * 12) * rp.point_monetary_value_inr
-            fee_waived = v.fee_waiver_spend_threshold and annual_spend >= v.fee_waiver_spend_threshold
-            effective_fee = 0.0 if fee_waived else v.annual_fee
-            milestone_val = sum(m.voucher_value_inr for m in v.milestones if annual_spend >= m.spend_threshold_inr)
-            net_annual_val = annual_reward_val + milestone_val - effective_fee
-
+            salary = catalogue_metadata().get(card.slug, {}).get("minSalaryRs")
+            if v.annual_fee > annual_fee_tolerance_inr or (salary and monthly_income_inr < float(salary)):
+                continue
+            e = estimate(v, monthly_spending)
+            monthly_points = e["monthly_points"]
+            effective_fee = e["effective_fee"]
+            fee_waived = False
+            milestone_val = 0.0
+            net_annual_val = e["net"]
             # Feature vector for ML
             features = {
                 "net_annual_value": net_annual_val,
@@ -132,6 +125,7 @@ class MLRankingService:
                 "net_annual_value_inr": round(item["net_annual_value"], 2),
                 "effective_annual_fee_inr": round(item["effective_fee"], 2),
                 "algorithm_used": item.get("algorithm", "rule_based"),
+                "estimate_notice": NOTICE,
                 "key_factors": item.get("key_factors", []),
             })
 
@@ -183,7 +177,7 @@ class MLRankingService:
                 factors.append("Milestone bonuses available")
 
             # Forex (lower is better)
-            if feat["forex_markup"] < 2.0:
+            if 0 <= feat["forex_markup"] < 2.0:
                 score += 5
                 factors.append("Low forex markup")
 
@@ -221,7 +215,7 @@ class MLRankingService:
             results = []
             for i, (score, card) in enumerate(zip(scores, cards)):
                 card["ml_score"] = float(score * 25 + 50)  # Scale to 0-100
-                card["algorithm"] = algorithm
+                card["algorithm"] = "weighted_standardized_heuristic"
                 card["key_factors"] = self._get_top_factors(features[i])
                 results.append(card)
 
